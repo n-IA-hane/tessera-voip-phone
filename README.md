@@ -10,7 +10,7 @@ Make and receive audio calls on a Tessera screen. Tap a contact to call, see who
 
 ## Set up
 
-1. In Tessera open **Plugins > Add with a link**. Choose **Release** and paste this plugin repository's GitHub URL. To try the development version, choose **Test a branch** and enter `dev` in **Branch**.
+1. In Tessera open **Plugins > Add with a link**. Choose **Release** and paste `https://github.com/n-IA-hane/tessera-voip-phone`. To try the development version, choose **Test a branch** and enter `dev` in **Branch**.
 2. Select **Read the plugin**, review the plugin, choose your screen and confirm the installation. Wait for Tessera to build the firmware, install it and reconnect.
 3. In Home Assistant open **Settings > Devices & services > VoIP Stack**. Look for the screen's SIP account and check that it is connected. Home Assistant supplies the phone credentials through the screen's existing ESPHome API.
 4. In the screen's **Layout** editor add **Plugins > Phone contacts** and save. Give the tile a few rows to show more contacts.

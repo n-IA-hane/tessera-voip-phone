@@ -1,0 +1,40 @@
+name: Plugin checks
+
+on:
+  push:
+    branches: [dev]
+  pull_request:
+    branches: [dev]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  plugin:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - name: Check out the phone
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: voip_phone
+          persist-credentials: false
+      - name: Check out the Tessera validator
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: MaxGramser/tessera-plugins
+          ref: 7bcf3fb17c20d28111da62a7b48af2ba19f80f7e
+          path: catalog
+          persist-credentials: false
+      - name: Prepare the test environment
+        run: |
+          python3 -m venv .venv
+          .venv/bin/python -m pip install PyYAML==6.0.3
+      - name: Validate the package against Tessera 0.4.121
+        env:
+          TESSERA_REF: 395a0c980f1efd4469a49a932ad912b3ee2bff75
+        run: .venv/bin/python catalog/tools/check.py voip_phone
+      - name: Test contact selection, installation and translations
+        working-directory: voip_phone/tests
+        run: ../../.venv/bin/python -m unittest -v test_contacts test_package.PackageTest

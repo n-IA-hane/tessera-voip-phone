@@ -49,6 +49,8 @@ class PackageTest(unittest.TestCase):
         self.assertEqual(it["app"]["tile_name"], "Contatti telefono")
         self.assertEqual(it["screen"]["answer"], "Rispondi")
 
+
+class FirmwareSourceTest(unittest.TestCase):
     @unittest.skipUnless(os.getenv("VOIP_STACK_SOURCE"), "set VOIP_STACK_SOURCE to verify the pinned firmware")
     def test_bundle_reproduces_from_pinned_source(self):
         metadata = yaml.safe_load((ROOT / "components/VOIP_STACK_VERSION").read_text())

@@ -10,7 +10,7 @@ Usa lo schermo Tessera per fare e ricevere chiamate audio. Tocca un contatto per
 
 ## Installazione
 
-1. In Tessera apri **Plugin > Aggiungi con un link**. Scegli **Release** e incolla il link al repository GitHub del plugin. Per provare la versione di sviluppo scegli **Prova un branch** e scrivi `dev` nel campo **Branch**.
+1. In Tessera apri **Plugin > Aggiungi con un link**. Scegli **Release** e incolla `https://github.com/n-IA-hane/tessera-voip-phone`. Per provare la versione di sviluppo scegli **Prova un branch** e scrivi `dev` nel campo **Branch**.
 2. Seleziona **Leggi il plugin**, controlla i dettagli, scegli lo schermo e conferma l'installazione. Attendi che Tessera compili e installi il firmware e che lo schermo si ricolleghi.
 3. In Home Assistant apri **Impostazioni > Dispositivi e servizi > VoIP Stack**. Cerca l'account SIP dello schermo e verifica che sia connesso. Home Assistant invia le credenziali del telefono tramite l'API ESPHome già presente sullo schermo.
 4. Apri **Disposizione** sullo schermo scelto in Tessera, aggiungi il riquadro **Plugin > Contatti telefono** e salva. Assegna al riquadro qualche riga per vedere più contatti.
