@@ -127,15 +127,17 @@ class ContactList {
     lv_obj_set_width(empty_, width_);
     lv_obj_set_style_text_align(empty_, LV_TEXT_ALIGN_CENTER, 0);
     lv_obj_set_pos(empty_, 0, std::max(0, (height_ - ui::line_height(Font::BODY_LARGE)) / 2));
-    show();
+    show(count);
   }
 
   // Whether the room holds at least one key; a smaller tile shows the line alone and opens the card.
   bool fits() const { return !cells_.empty(); }
 
-  void show() {
-    const int count = static_cast<int>(plugin_->contact_count());
+  // False only when a growing directory needs a new card. Tessera creates keys in open(), never in on_tick().
+  bool show() { return show(static_cast<int>(plugin_->contact_count())); }
+  bool show(int count) {
     const int room = static_cast<int>(cells_.size());
+    if (scrolls_ && count > room && room < MOST) return false;
     // A tile that cannot show everyone gives its last key to the count of the rest.
     const bool counting = !scrolls_ && count > room && room > 0;
     const int contacts = counting ? room - 1 : std::min(count, room);
@@ -171,6 +173,7 @@ class ContactList {
     shown_ = contacts;
     hide(empty_, count > 0 || room == 0);
     if (count == 0) ui::set_text(empty_, plugin_->text(plugin_->registered() ? "no_contacts" : "offline"));
+    return true;
   }
 
   void theme() {
@@ -265,8 +268,14 @@ class ContactsTile : public tessera::Tile {
 class ContactsCard : public tessera::Card {
  public:
   explicit ContactsCard(VoipPhone *plugin) : plugin_(plugin), list_(plugin, true) {}
-  void open(const tessera::CardContext &c) override { list_.make(c.parent, c.width, c.height); }
-  void on_tick(uint32_t) override { list_.show(); }
+  void open(const tessera::CardContext &c) override {
+    tile_ = c.tile;
+    list_.make(c.parent, c.width, c.height);
+  }
+  void on_tick(uint32_t) override {
+    if (!list_.show())
+      tessera::open_card(plugin_->plugin_id(), "contacts", "", tile_, tile_ < 0 ? plugin_->text("contacts") : "");
+  }
   void on_theme() override { list_.theme(); }
   void on_tap() override {
     if (plugin_->phase() != Phase::IDLE) {
@@ -279,6 +288,7 @@ class ContactsCard : public tessera::Card {
  private:
   VoipPhone *plugin_;
   ContactList list_;
+  int tile_{-1};
 };
 
 // The call: who it is with, how it stands, and the keys that answer or end it.

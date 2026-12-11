@@ -1,6 +1,7 @@
 // Exercise the plugin's actual drawing and tap paths with the bundled phonebook.
 #include <cassert>
 #include <deque>
+#include <functional>
 #include <memory_resource>
 
 #define USE_ESP32
@@ -23,9 +24,11 @@ uint32_t millis() { return 0; }
 namespace voip_stack {
 struct VoipStack {
   Phonebook book;
+  const ContactEntry *extra{nullptr};  // Simulate a future provider exceeding the current directory limit.
+  size_t counts{0};
   std::vector<std::pair<std::string, std::string>> calls;
-  size_t get_contact_count() const { return book.size(); }
-  const ContactEntry *get_contact(size_t i) const { return book.at(i); }
+  size_t get_contact_count() { ++counts; return book.size() + (extra != nullptr); }
+  const ContactEntry *get_contact(size_t i) const { return i == book.size() ? extra : book.at(i); }
   std::string_view get_contact_account_view(const ContactEntry &entry) const { return entry.account_id; }
   bool call_contact(const std::string &id, std::string_view account) {
     calls.emplace_back(id, account);
@@ -119,7 +122,7 @@ void marquee(lv_obj_t *) {}
 }  // namespace ui
 
 struct TileContext { lv_obj_t *parent; int width, height, tile; const char *name; };
-struct CardContext { lv_obj_t *parent; int width, height; };
+struct CardContext { lv_obj_t *parent; int width, height; const char *entity = ""; int tile = -1; };
 struct PopupContext { lv_obj_t *parent; int width, key, corner; };
 struct Tile {
   virtual void create(const TileContext &) = 0;
@@ -156,7 +159,13 @@ struct Plugin {
   const char *plugin_id() const { return "voip_phone"; }
 };
 int opened = 0;
-void open_card(const char *, const char *, const std::string &, int, const std::string &) { ++opened; }
+std::function<void(int, const std::string &)> on_open;
+bool open_card(const char *, const char *id, const std::string &, int tile, const std::string &title = "") {
+  assert(std::string_view(id) == "contacts");
+  ++opened;
+  if (on_open) on_open(tile, title);
+  return true;
+}
 void close_popup(Plugin *) {}
 bool popup_shown(Plugin *) { return false; }
 template<class F> void show_popup(Plugin *, F) {}
@@ -274,4 +283,47 @@ int main() {
   tessera::tap = {10, 10};
   wide.on_tap();
   assert(phone.calls.size() == 4);
+
+  // An empty card only prepares the visible keys. The first large sync must make the last row reachable.
+  assert(tessera::opened == 1);
+  phone.book.clear();
+  lv_obj_t small_room, full_room;
+  ContactsCard small(&plugin), full(&plugin);
+  small.open({&small_room, 240, 86, "", 7});
+  assert(small_room.children.front().children.size() == 2);
+  std::vector<ContactEntry> entries;
+  for (size_t i = 0; i < Phonebook::MAX_CONTACTS; ++i)
+    entries.push_back(entry("Desk" + std::to_string(i), ContactKind::ESP, "id" + std::to_string(i)));
+  phone.book.replace_all(entries);
+  tessera::on_open = [&](int tile, const std::string &title) {
+    assert(tessera::opened == 2 && tile == 7 && title.empty());  // Tessera supplies this tile's title.
+    full.open({&full_room, 240, 86, "", tile});
+    full.on_tick(7);  // Tessera also ticks a new card before open_card returns.
+  };
+  small.on_tick(7);
+  assert(tessera::opened == 2);
+  auto &full_box = full_room.children.front();
+  assert(full_box.children.size() == entries.size());
+  assert(full_box.children.back().children[1].text == entries.back().name);
+  full_box.scroll_y = full_box.children.back().y + full_box.children.back().height - full_box.height;
+  tessera::tap = {10, 50};
+  full.on_tap();
+  assert(phone.calls.size() == 5 && phone.calls.back().first == entries.back().id);
+  phone.extra = &office;
+  phone.counts = 0;
+  full.on_tick(8);
+  assert(tessera::opened == 2 && phone.counts == 1);
+
+  // Without a source tile, keep the translated stock title.
+  phone.extra = nullptr;
+  phone.book.clear();
+  lv_obj_t detached_room;
+  ContactsCard detached(&plugin);
+  detached.open({&detached_room, 240, 86});
+  tessera::on_open = [](int tile, const std::string &title) {
+    assert(tile == -1 && title == "contacts");
+  };
+  phone.book.replace_all({office, kitchen, outside});
+  detached.on_tick(9);
+  assert(tessera::opened == 3);
 }
