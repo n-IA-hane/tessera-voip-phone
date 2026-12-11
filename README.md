@@ -2,6 +2,10 @@
 
 Make and receive audio calls on a Tessera screen. Tap a contact to call, see who is available and answer incoming calls from any page.
 
+![Four sizes of the Phone contacts tile on a Tessera screen](docs/screenshots/dashboard.png)
+
+On this Waveshare ESP32-P4 10.1-inch screen, the same **Phone contacts** tile appears in four sizes. Each tile shows as many contacts as fit. The Italian interface shows live call states for 15 demo contacts.
+
 ## Before you start
 
 - Install [VoIP Stack](https://github.com/n-IA-hane/esphome-intercom) in Home Assistant.
@@ -23,6 +27,18 @@ The phone and ringtone are included in the plugin. Tessera handles the build wit
 - The call popup shows the caller, call controls and elapsed time. The top bar shows the current call.
 - The phone settings show the line status and let you change **Answer automatically** and **Do not disturb**.
 - **Not registered** means the phone has no active PBX registration. Check the screen's ESPHome connection and its SIP account first. **No contacts yet** means the phone is registered but its directory is empty.
+
+## Answer a call
+
+When Reception calls, the popup shows who is calling over the current page. Tap **Answer** or **Decline**.
+
+![Incoming audio call from Reception with Answer and Decline controls](docs/screenshots/incoming-call.png)
+
+## Open the full directory
+
+Tap **+12** on the 2×2 tile to see the other twelve contacts alongside the three already visible. The back arrow returns to the dashboard.
+
+![All 15 contacts with live status, including ringing, on hold and in a call](docs/screenshots/contacts.png)
 
 ## Compatibility
 

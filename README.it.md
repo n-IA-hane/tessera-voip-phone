@@ -2,6 +2,10 @@
 
 Usa lo schermo Tessera per fare e ricevere chiamate audio. Tocca un contatto per chiamare, guarda chi è disponibile e rispondi da qualsiasi pagina.
 
+![Il riquadro Contatti telefono in quattro formati su Tessera](docs/screenshots/dashboard.png)
+
+Sul Waveshare ESP32-P4 da 10,1 pollici, lo stesso riquadro **Contatti telefono** appare in quattro formati. Ogni riquadro mostra i contatti che entrano nello spazio disponibile. La schermata mostra gli stati in tempo reale di 15 contatti dimostrativi.
+
 ## Prima di iniziare
 
 - Installa [VoIP Stack](https://github.com/n-IA-hane/esphome-intercom) in Home Assistant.
@@ -23,6 +27,18 @@ Il plugin include il telefono e la suoneria. Tessera compila tutto senza modific
 - Durante la chiamata il popup mostra l'interlocutore, i comandi e la durata. La chiamata compare anche nella barra in alto.
 - Nelle impostazioni del telefono trovi lo stato della linea, **Risposta automatica** e **Non disturbare**.
 - **Non registrato** indica che il telefono non è registrato al centralino. Controlla la connessione ESPHome e l'account SIP. **Nessun contatto** indica che il telefono è registrato ma la rubrica è vuota.
+
+## Rispondere a una chiamata
+
+Quando chiama Reception, il nome compare sopra la pagina aperta. Tocca **Rispondi** o **Rifiuta**.
+
+![Chiamata in arrivo da Reception con i comandi Rispondi e Rifiuta](docs/screenshots/incoming-call.png)
+
+## Aprire la rubrica completa
+
+Tocca **+12** nel riquadro 2×2 per vedere gli altri dodici contatti insieme ai tre già visibili. La freccia in alto a sinistra riporta alla dashboard.
+
+![I 15 contatti con gli stati in tempo reale, tra cui Squilla, In attesa e In chiamata](docs/screenshots/contacts.png)
 
 ## Compatibilità
 
