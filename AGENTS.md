@@ -20,6 +20,6 @@ git clone https://github.com/MaxGramser/tessera-plugins ../tessera-plugins
 ## VoIP Stack Phone
 
 - Work on `dev`. Keep the plugin ID `voip_phone` and the tile ID `contacts` stable across upgrades.
-- Author text in English first. Add matching Italian strings in `translations/it.json`. Keep the README and changelog in sync with their Italian versions.
+- Write documentation, release notes and screenshot captions in English only. Capture the screen with the English firmware and English tile labels. Keep Italian interface strings in `translations/it.json`.
 - Edit the UI in `components/voip_phone`. Make SIP, directory and client changes in the source ESPHome VoIP Stack repository. Update the bundle with `tools/sync_firmware.sh <checkout> <commit>` and verify `components/VOIP_STACK_VERSION`. Users install the committed bundle directly through Tessera.
 - Run `python3 -m unittest discover -s tests` with a C++17 compiler and PyYAML. Set `VOIP_STACK_SOURCE` to a local source checkout to verify the pinned bundle byte for byte. Check a fresh installation with Tessera's own compiler before testing calls separately on the screen. Its desktop preview skips microphone and speaker plugins.

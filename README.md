@@ -4,7 +4,7 @@ Make and receive audio calls on a Tessera screen. Tap a contact to call, see who
 
 ![Four sizes of the Phone contacts tile on a Tessera screen](docs/screenshots/dashboard.png)
 
-On this Waveshare ESP32-P4 10.1-inch screen, the same **Phone contacts** tile appears in four sizes. Each tile shows as many contacts as fit. The Italian interface shows live call states for 15 demo contacts.
+On this Waveshare ESP32-P4 10.1-inch screen, the same **Phone contacts** tile appears in four sizes. Each tile shows as many contacts as fit. The screen shows live call states for 15 demo contacts.
 
 ## Before you start
 
