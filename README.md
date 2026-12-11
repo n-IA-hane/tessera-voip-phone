@@ -1,34 +1,35 @@
-# VoIP phone
+# VoIP Stack Phone
 
-Turns a Tessera screen into a phone of [VoIP Stack](https://github.com/n-IA-hane/esphome-intercom), the PBX inside
-Home Assistant: the contacts of the PBX with their live state, a call with one tap, and incoming calls in a popup.
+Make and receive audio calls on a Tessera screen. Tap a contact to call, see who is available and answer incoming calls from any page.
 
-The screen is a standard SIP phone. It uses the screen's own microphone and speaker, with its echo cancellation.
+## Before you start
+
+- Install [VoIP Stack](https://github.com/n-IA-hane/esphome-intercom) in Home Assistant.
+- Set up a Tessera screen with a microphone, speaker and PSRAM. Check that the screen is online in the ESPHome integration in the same Home Assistant instance.
+- The screen needs local network access to the PBX for calls (SIP and RTP) and contacts (LDAP). Tessera needs internet access to download the plugin and build dependencies.
 
 ## Set up
 
-1. Install the VoIP Stack integration in Home Assistant.
-2. Add the plugin to a screen in Tessera. The screen builds once.
-3. Home Assistant finds the screen and enrolls it as a phone account by itself: there is no username or password to
-   fill in.
-4. In Layout, place the **Phone contacts** tile from the library's Plugins group. Give it a few rows to show the list;
-   a small tile shows the line and opens the contacts as a card.
+1. In Tessera open **Plugins > Add with a link**. Choose **Release** and paste this plugin repository's GitHub URL. To try the development version, choose **Test a branch** and enter `dev` in **Branch**.
+2. Select **Read the plugin**, review the plugin, choose your screen and confirm the installation. Wait for Tessera to build the firmware, install it and reconnect.
+3. In Home Assistant open **Settings > Devices & services > VoIP Stack**. Look for the screen's SIP account and check that it is connected. Home Assistant supplies the phone credentials through the screen's existing ESPHome API.
+4. In the screen's **Layout** editor add **Plugins > Phone contacts** and save. Give the tile a few rows to show more contacts.
 
-## What it shows
+The phone and ringtone are included in the plugin. Tessera handles the build without custom YAML or a separate firmware checkout. **Calls can arrive before you add the tile.** Adding or moving the tile only changes the layout. To remove the phone, uninstall the plugin from the screen and let Tessera update its firmware.
 
-- **Phone contacts**: the PBX directory, a page at a time, with a dot that tells who is available, ringing or in a
-  call. A tap on a contact calls it.
-- **A call**: who it is with, how long it has lasted, and Answer, Decline or Hang up.
-- **Top bar**: the call that is going on.
-- **Settings**: answer automatically, do not disturb.
+## Use the phone
 
-## Limits
+- Tap a name to call. Tap **+N** for the full, scrollable list. A small tile with only the line status opens the same list.
+- The call popup shows the caller, call controls and elapsed time. The top bar shows the current call.
+- The phone settings show the line status and let you change **Answer automatically** and **Do not disturb**.
+- **Not registered** means the phone has no active PBX registration. Check the screen's ESPHome connection and its SIP account first. **No contacts yet** means the phone is registered but its directory is empty.
 
-- Audio only: no video yet.
-- It needs a screen with a microphone, a speaker and PSRAM.
-- The SIP phone opens network connections of its own and registers actions with the native API, which a plugin of the
-  Tessera index may not do. Add it with a link or from a folder.
+## Compatibility
 
-The firmware components in `components/voip_stack`, `components/ldap_directory` and `components/phone_client` are
-copied from https://github.com/n-IA-hane/esphome-voip-stack at the release named in `components/VOIP_STACK_VERSION`;
-`tools/sync_firmware.sh` copies them again.
+The plugin uses the board's own audio devices. The directory holds up to 64 entries and the phone requests live status for up to 16 contacts. Echo cancellation depends on the screen. Calls are audio only.
+
+Incoming audio calls were tried on the Waveshare ESP32-P4 10.1-inch screen. The Guition JC4880P443 profile was checked through ESPHome source generation only. Other boards with the required hardware have not been tested.
+
+Tessera uses the editor language for the plugin page and the firmware language for the screen. English is the fallback. Italian is also available.
+
+The bundled [ESPHome VoIP Stack](https://github.com/n-IA-hane/esphome-voip-stack) revision is recorded in [VOIP_STACK_VERSION](components/VOIP_STACK_VERSION).

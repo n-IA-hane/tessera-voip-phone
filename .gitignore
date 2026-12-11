@@ -1,0 +1,8 @@
+.esphome/
+.preview/
+.pytest_cache/
+.ruff_cache/
+.sync.*/
+__pycache__/
+*.py[cod]
+secrets.yaml
