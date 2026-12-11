@@ -22,8 +22,8 @@
     "contacts": "Contacts"
   },
   "app": {
-    "name": "VoIP phone",
-    "summary": "Turns the screen into a phone of Home Assistant's VoIP Stack: contacts with live state, calls with one tap.",
+    "name": "VoIP Stack Phone",
+    "summary": "Make and receive calls with VoIP Stack for Home Assistant. See who is available and call with one tap.",
     "tile_name": "Phone contacts",
     "tile_example": "Kitchen · Available",
     "card_name": "Contacts",

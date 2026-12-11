@@ -1,11 +1,11 @@
 # The manifest: what the Tessera app shows for this plugin. Every name and hint is a key into translations/.
 id: voip_phone
-version: 0.1.0
+version: 2026.12.0
 api: "0.31"
 icon: phone
 maintainer: n-IA-hane
 license: MIT
-stage: beta
+stage: stable
 topics: [home, voice]
 requires:
   esphome: 2026.11.0

@@ -5,7 +5,7 @@
     "offline": "Non registrato",
     "no_contacts": "Nessun contatto",
     "incoming": "Chiamata in arrivo",
-    "calling": "Chiamata in corso",
+    "calling": "Chiamata in uscita",
     "connecting": "Connessione",
     "answer": "Rispondi",
     "decline": "Rifiuta",
@@ -22,8 +22,8 @@
     "contacts": "Contatti"
   },
   "app": {
-    "name": "Telefono VoIP",
-    "summary": "Trasforma lo schermo in un telefono di VoIP Stack per Home Assistant: contatti con stato in tempo reale, chiamate con un tocco.",
+    "name": "Telefono VoIP Stack",
+    "summary": "Chiama e ricevi con VoIP Stack per Home Assistant. Vedi chi è disponibile e chiama con un tocco.",
     "tile_name": "Contatti telefono",
     "tile_example": "Cucina · Disponibile",
     "card_name": "Contatti",
