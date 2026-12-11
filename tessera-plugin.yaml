@@ -1,0 +1,27 @@
+# The manifest: what the Tessera app shows for this plugin. Every name and hint is a key into translations/.
+id: voip_phone
+version: 0.1.0
+api: "0.31"
+icon: phone
+maintainer: n-IA-hane
+license: MIT
+stage: beta
+topics: [home, voice]
+requires:
+  esphome: 2026.11.0
+  psram: true
+  features: [microphone, speaker]
+boards: any
+flash_kb: 700
+tiles:
+  # The contacts of the PBX with their live state: a tap on one calls it. A tile too small for a row opens the card.
+  - id: contacts
+    name: tile_name
+    icon: phone
+    sizes: { min: 1x1, max: 6x9 }
+    memory: 2400
+    example: tile_example
+cards:
+  - { id: contacts, name: card_name }
+bar_items:
+  - { id: line, label: bar_line, icon: phone, example: bar_example }

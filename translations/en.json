@@ -1,0 +1,33 @@
+{
+  "_meta": { "name": "English" },
+  "screen": {
+    "ready": "Ready",
+    "offline": "Not registered",
+    "no_contacts": "No contacts yet",
+    "incoming": "Incoming call",
+    "calling": "Calling",
+    "connecting": "Connecting",
+    "answer": "Answer",
+    "decline": "Decline",
+    "hang_up": "Hang up",
+    "st_idle": "Available",
+    "st_ringing": "Ringing",
+    "st_calling": "Calling",
+    "st_busy": "In a call",
+    "st_hold": "On hold",
+    "st_away": "Offline",
+    "auto_answer": "Answer automatically",
+    "dnd": "Do not disturb",
+    "line": "Phone line",
+    "contacts": "Contacts"
+  },
+  "app": {
+    "name": "VoIP phone",
+    "summary": "Turns the screen into a phone of Home Assistant's VoIP Stack: contacts with live state, calls with one tap.",
+    "tile_name": "Phone contacts",
+    "tile_example": "Kitchen · Available",
+    "card_name": "Contacts",
+    "bar_line": "Phone call",
+    "bar_example": "Kitchen"
+  }
+}

@@ -1,0 +1,81 @@
+#pragma once
+
+#include <string>
+#include <vector>
+
+#include "esphome/core/component.h"
+#include "esphome/components/smart_display/plugin_api.h"
+#include "esphome/components/smart_display/plugin_sound.h"
+#include "esphome/components/speaker/speaker.h"
+#include "esphome/components/voip_stack/voip_stack.h"
+
+namespace esphome::voip_phone {
+
+// Where the phone's own call stands, as the screen shows it.
+enum class Phase : uint8_t { IDLE, INCOMING, OUTGOING, CONNECTING, TALKING };
+
+// What the call popup draws now.
+struct CallView {
+  Phase phase{Phase::IDLE};
+  std::string name;
+  uint32_t seconds{0};  // how long the two have been talking
+};
+
+// One contact of the PBX directory as a row shows it.
+struct ContactView {
+  std::string name;
+  uint32_t icon{0};                           // what kind of contact it is, from Tessera's icon set
+  std::string state;                          // "" when the PBX tells nothing about it
+  tessera::Tone tone{tessera::Tone::NORMAL};  // the colour of its icon and state: NORMAL is plain
+  bool away{false};                           // not reachable now: the name goes soft
+};
+
+// The plugin: it never speaks SIP itself. The voip_stack component of plugin.yaml owns the account, the signaling and
+// the audio; this component reads its state from the screen's loop, draws it and passes the taps on.
+class VoipPhone : public Component, public tessera::Plugin {
+ public:
+  void setup() override;
+  void loop() override;
+  float get_setup_priority() const override { return setup_priority::DATA; }
+
+  void set_phone(voip_stack::VoipStack *phone) { phone_ = phone; }
+  void set_speaker(speaker::Speaker *speaker) { player_.set_speaker(speaker); }
+  void set_ring_sound(const tessera::Sound &sound) { ring_ = sound; }
+
+  // tessera::Plugin
+  void on_interval(uint32_t now_ms) override;
+  void before_update() override;
+  bool settings(tessera::SettingsPage &page) override;
+
+  // For the tile, the card and the popup. contact() and dial() take a position of the order contact_count() made.
+  Phase phase() const { return phase_; }
+  bool registered() const;
+  std::string line_text() const;
+  size_t contact_count() const;
+  ContactView contact(size_t index) const;
+  void dial(size_t index);
+  CallView call_view() const;
+  void show_call();
+  void answer();
+  void end();
+
+ private:
+  Phase read_phase_() const;
+  void changed_(Phase next, uint32_t now_ms);
+  std::string peer_() const;
+  const voip_stack::ContactEntry *entry_(size_t position) const;
+  bool claim_audio_();
+  void release_audio_();
+
+  voip_stack::VoipStack *phone_{nullptr};
+  tessera::SoundPlayer player_;
+  tessera::Sound ring_{};
+  Phase phase_{Phase::IDLE};
+  uint32_t talking_since_ms_{0};
+  uint32_t last_ring_ms_{0};
+  bool audio_held_{false};
+  bool popup_dismissed_{false};
+  mutable std::vector<uint16_t> order_;  // list position to directory index, filled by contact_count()
+};
+
+}  // namespace esphome::voip_phone

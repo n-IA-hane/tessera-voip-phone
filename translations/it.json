@@ -1,0 +1,33 @@
+{
+  "_meta": { "name": "Italiano" },
+  "screen": {
+    "ready": "Pronto",
+    "offline": "Non registrato",
+    "no_contacts": "Nessun contatto",
+    "incoming": "Chiamata in arrivo",
+    "calling": "Chiamata in corso",
+    "connecting": "Connessione",
+    "answer": "Rispondi",
+    "decline": "Rifiuta",
+    "hang_up": "Riaggancia",
+    "st_idle": "Disponibile",
+    "st_ringing": "Squilla",
+    "st_calling": "Sta chiamando",
+    "st_busy": "In chiamata",
+    "st_hold": "In attesa",
+    "st_away": "Non in linea",
+    "auto_answer": "Risposta automatica",
+    "dnd": "Non disturbare",
+    "line": "Linea telefonica",
+    "contacts": "Contatti"
+  },
+  "app": {
+    "name": "Telefono VoIP",
+    "summary": "Trasforma lo schermo in un telefono di VoIP Stack per Home Assistant: contatti con stato in tempo reale, chiamate con un tocco.",
+    "tile_name": "Contatti telefono",
+    "tile_example": "Cucina · Disponibile",
+    "card_name": "Contatti",
+    "bar_line": "Chiamata",
+    "bar_example": "Cucina"
+  }
+}
