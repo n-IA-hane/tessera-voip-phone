@@ -1,0 +1,277 @@
+// Exercise the plugin's actual drawing and tap paths with the bundled phonebook.
+#include <cassert>
+#include <deque>
+#include <memory_resource>
+
+#define USE_ESP32
+#define USE_ESPHOME_VOIP_CONTACT_METADATA
+#define USE_ESPHOME_VOIP_DIRECTORY
+#define USE_ESPHOME_VOIP_BLF
+#include "../components/voip_stack/phonebook.h"
+#include "../components/voip_stack/sip_blf.h"
+
+namespace esphome {
+struct Component {
+  virtual void setup() = 0;
+  virtual void loop() = 0;
+  virtual float get_setup_priority() const = 0;
+};
+namespace setup_priority { constexpr float DATA = 0; }
+namespace speaker { struct Speaker {}; }
+uint32_t millis() { return 0; }
+
+namespace voip_stack {
+struct VoipStack {
+  Phonebook book;
+  std::vector<std::pair<std::string, std::string>> calls;
+  size_t get_contact_count() const { return book.size(); }
+  const ContactEntry *get_contact(size_t i) const { return book.at(i); }
+  std::string_view get_contact_account_view(const ContactEntry &entry) const { return entry.account_id; }
+  bool call_contact(const std::string &id, std::string_view account) {
+    calls.emplace_back(id, account);
+    return book.find_id(id, account) != nullptr;
+  }
+  BlfStatus get_contact_blf(std::string_view, std::string_view) const { return {}; }
+  template<class F> void add_on_blf_state_callback(F) {}
+  bool is_registered(const char *) const { return true; }
+  bool is_ringing() const { return false; }
+  bool is_calling() const { return false; }
+  bool is_in_call() const { return false; }
+  bool is_active() const { return false; }
+  bool is_auto_answer() const { return false; }
+  bool is_do_not_disturb() const { return false; }
+  void set_auto_answer(bool) {}
+  void set_do_not_disturb(bool) {}
+  void answer_call() {}
+  void decline_call(const char * = nullptr) {}
+  void call_toggle() {}
+  std::string get_caller() const { return {}; }
+  std::string get_active_peer_name() const { return {}; }
+  std::string get_current_destination() const { return {}; }
+};
+}  // namespace voip_stack
+}  // namespace esphome
+
+// Keep only the LVGL attributes observed by the tests.
+struct lv_obj_t {
+  std::deque<lv_obj_t> children;
+  std::string text;
+  bool hidden{false}, clickable{true}, scrollable{false};
+  int scroll_y{0}, y{0}, height{0};
+};
+constexpr int LV_TEXT_ALIGN_CENTER = 0, LV_TEXT_ALIGN_RIGHT = 1, LV_RADIUS_CIRCLE = 2;
+constexpr int LV_DIR_VER = 1, LV_SCROLLBAR_MODE_ACTIVE = 2, LV_ANIM_OFF = 0;
+lv_obj_t *lv_obj_create(lv_obj_t *parent) { return &parent->children.emplace_back(); }
+void lv_obj_set_hidden(lv_obj_t *obj, bool hide) { obj->hidden = hide; }
+bool lv_obj_is_hidden(lv_obj_t *obj) { return obj->hidden; }
+void lv_obj_set_clickable(lv_obj_t *obj, bool enabled) { obj->clickable = enabled; }
+void lv_obj_set_scrollable(lv_obj_t *obj, bool enabled) { obj->scrollable = enabled; }
+void lv_obj_set_scroll_dir(lv_obj_t *, int dir) { assert(dir == LV_DIR_VER); }
+void lv_obj_set_scrollbar_mode(lv_obj_t *, int) {}
+int lv_obj_get_scroll_y(lv_obj_t *obj) { return obj->scroll_y; }
+void lv_obj_readjust_scroll(lv_obj_t *obj, int) {
+  int bottom = 0;
+  for (const auto &child : obj->children)
+    if (!child.hidden) bottom = std::max(bottom, child.y + child.height);
+  obj->scroll_y = std::min(obj->scroll_y, std::max(0, bottom - obj->height));
+}
+void lv_obj_remove_style_all(lv_obj_t *) {}
+void lv_obj_set_width(lv_obj_t *, int) {}
+void lv_obj_set_size(lv_obj_t *obj, int, int h) { obj->height = h; }
+void lv_obj_set_pos(lv_obj_t *obj, int, int y) { obj->y = y; }
+void lv_obj_center(lv_obj_t *) {}
+void lv_obj_set_style_radius(lv_obj_t *, int, int) {}
+void lv_obj_set_style_text_align(lv_obj_t *, int, int) {}
+
+namespace theme { enum Role { INK, INK_SOFT, RAISED, MUTED, ACCENT, ON_ACCENT }; }
+namespace roomy {
+template<class T> std::string plain(const T &s) { return {s.data(), s.size()}; }
+}
+namespace tessera {
+using Text = std::pmr::string;
+template<class T> using List = std::pmr::vector<T>;
+struct Point { int x, y; };
+Point tap;
+Point tap_point() { return tap; }
+enum class Font { ICON_SMALL, ICON, BODY_LARGE, BODY, TITLE };
+enum class Tone { NORMAL, ACCENT, GOOD, ALERT, BUSY };
+enum class Motion { RIPPLE };
+namespace ui {
+int px(int n) { return n; }
+int mm(int n) { return n * 5; }
+int line_height(Font) { return 16; }
+bool large() { return false; }
+lv_obj_t *block(lv_obj_t *parent, theme::Role) {
+  auto *obj = lv_obj_create(parent);
+  obj->clickable = false;
+  return obj;
+}
+void takes_taps(lv_obj_t *obj) { obj->clickable = true; }
+lv_obj_t *label(lv_obj_t *parent, Font, theme::Role role) { return block(parent, role); }
+void set_text(lv_obj_t *obj, const std::string &text) { obj->text = text; }
+std::string icon(uint32_t n) { return std::to_string(n); }
+void set_fill(lv_obj_t *, Tone, theme::Role) {}
+void set_color(lv_obj_t *, theme::Role) {}
+void set_tone(lv_obj_t *, Tone, theme::Role) {}
+void animate(lv_obj_t *, Motion, int) {}
+void still(lv_obj_t *) {}
+void marquee(lv_obj_t *) {}
+}  // namespace ui
+
+struct TileContext { lv_obj_t *parent; int width, height, tile; const char *name; };
+struct CardContext { lv_obj_t *parent; int width, height; };
+struct PopupContext { lv_obj_t *parent; int width, key, corner; };
+struct Tile {
+  virtual void create(const TileContext &) = 0;
+  virtual void on_tick(uint32_t) = 0;
+  virtual void on_theme() = 0;
+  virtual void on_tap() = 0;
+};
+struct Card {
+  virtual void open(const CardContext &) = 0;
+  virtual void on_tick(uint32_t) = 0;
+  virtual void on_theme() = 0;
+  virtual void on_tap() = 0;
+};
+struct Popup {
+  virtual void open(const PopupContext &) = 0;
+  virtual void on_interval(uint32_t) = 0;
+  virtual void on_theme() = 0;
+  virtual void on_tap() = 0;
+  virtual void on_dismiss() = 0;
+};
+struct BarItem { bool shown; uint32_t icon; std::string text; Tone tone; };
+struct SettingsPage {
+  template<class F> void info(const char *, F) {}
+  template<class F, class G> void toggle(const char *, F, G) {}
+};
+struct Plugin {
+  virtual void on_interval(uint32_t) = 0;
+  virtual void before_update() = 0;
+  virtual bool settings(SettingsPage &) = 0;
+  template<class F> void add_tile(const char *, F) {}
+  template<class F> void add_card(const char *, F) {}
+  template<class F> void add_bar_item(const char *, F) {}
+  const char *text(const char *key) const { return key; }
+  const char *plugin_id() const { return "voip_phone"; }
+};
+int opened = 0;
+void open_card(const char *, const char *, const std::string &, int, const std::string &) { ++opened; }
+void close_popup(Plugin *) {}
+bool popup_shown(Plugin *) { return false; }
+template<class F> void show_popup(Plugin *, F) {}
+void refresh() {}
+struct Sound {};
+struct SoundPlayer {
+  void set_speaker(esphome::speaker::Speaker *) {}
+  void loop() {}
+  void play(Sound) {}
+  void stop() {}
+};
+namespace audio {
+enum class Role { CALL };
+enum class Side { BOTH };
+template<class F> bool claim(Side, Role, int, F) { return false; }
+void release(Side, Role, int) {}
+}
+}  // namespace tessera
+
+#include "../components/voip_phone/voip_phone.cpp"
+
+using namespace esphome::voip_phone;
+using namespace esphome::voip_stack;
+
+ContactEntry entry(std::string name, ContactKind kind, std::string id, std::string account = "ha") {
+  ContactEntry e;
+  e.name = name;
+  e.kind = kind;
+  e.route = "sip:" + name + "@pbx.test";
+  e.id = id;
+  e.account_id = account;
+  return e;
+}
+
+int main() {
+  VoipStack phone;
+  VoipPhone plugin;
+  plugin.set_phone(&phone);
+  auto kitchen = entry("Kitchen", ContactKind::ESP, "kitchen-with-long-stable-id", "home-account-number-one");
+  auto office = entry("Office", ContactKind::SIP_ACCOUNT, "office");
+  auto queue = entry("Queue", ContactKind::SERVICE, "queue");
+  auto outside = entry("Outside", ContactKind::CONTACT, "outside");
+  phone.book.replace_all({outside, kitchen, queue, office});
+
+  lv_obj_t room;
+  ContactsCard card(&plugin);
+  card.open({&room, 240, 86});  // Two 40-pixel rows separated by 6 pixels.
+  auto &box = room.children.front();
+  assert(box.scrollable && !box.clickable);
+  auto &keys = box.children;
+  assert(keys[0].clickable && keys[0].children[1].text == "Kitchen");
+  assert(keys[1].children[1].text == "Office");
+  assert(keys[2].children[1].text == "Queue");
+  assert(keys[3].children[1].text == "Outside");
+
+  // The directory, and even a second view, can refresh before this card repaints.
+  phone.book.replace_all({office, kitchen, queue, outside});
+  lv_obj_t tile_room;
+  ContactsTile tile(&plugin);
+  tile.create({&tile_room, 240, 86, 0, "Test"});
+  tessera::tap = {10, 10};
+  card.on_tap();
+  assert(phone.calls.size() == 1 && phone.calls.back() == std::make_pair(kitchen.id, kitchen.account_id));
+
+  kitchen.account_id = "other";
+  phone.book.replace_all({kitchen});
+  card.on_tap();  // The same ID on a different account must not be called.
+  tile.on_tap();  // Office is gone.
+  assert(phone.calls.size() == 1);
+  tessera::tap = {10, 50};
+  tile.on_tap();
+  assert(tessera::opened == 1 && phone.calls.size() == 1);
+
+  phone.book.replace_all({office, kitchen, queue, outside});
+  card.on_tick(1);
+  box.scroll_y = 46;
+  card.on_tap();
+  assert(phone.calls.size() == 2 && phone.calls.back() == std::make_pair(queue.id, queue.account_id));
+  phone.book.replace_all({outside});
+  card.on_tick(2);
+  assert(box.scroll_y == 0 && keys[1].hidden);
+  card.on_tap();
+  assert(phone.calls.size() == 2);
+
+  // Without a contact ID, the URI itself is the original stable ID.
+  outside.id.clear();
+  phone.book.replace_all({outside});
+  card.on_tick(3);
+  outside.id = "new-owner";
+  phone.book.replace_all({outside});
+  assert(phone.book.find_id(outside.route, "ha") != nullptr);  // URI fallback would select the replacement.
+  tessera::tap = {10, 10};
+  card.on_tap();
+  assert(phone.calls.size() == 2);
+  card.on_tick(4);
+  card.on_tap();
+  assert(phone.calls.size() == 3 && phone.calls.back() == std::make_pair(outside.id, outside.account_id));
+
+  // Open before the first directory arrives, then populate both columns without reopening.
+  phone.book.clear();
+  lv_obj_t wide_room;
+  ContactsCard wide(&plugin);
+  wide.open({&wide_room, 480, 86});
+  auto second = entry("Study", ContactKind::SIP_ACCOUNT, office.id, "second");
+  phone.book.replace_all({office, second});
+  wide.on_tick(5);
+  tessera::tap = {260, 10};
+  wide.on_tap();
+  assert(phone.calls.size() == 4 && phone.calls.back() == std::make_pair(second.id, second.account_id));
+
+  // Empty scope would act as a wildcard in Phonebook::find_id.
+  second.account_id.clear();
+  phone.book.replace_all({second});
+  wide.on_tick(6);
+  tessera::tap = {10, 10};
+  wide.on_tap();
+  assert(phone.calls.size() == 4);
+}

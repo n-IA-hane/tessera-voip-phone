@@ -4,7 +4,6 @@
 #include <cstdio>
 #include <functional>
 #include <string_view>
-#include <vector>
 
 #include "esphome/core/hal.h"
 
@@ -88,14 +87,14 @@ class ContactList {
       lv_obj_set_pos(box_, 0, 0);
       lv_obj_set_size(box_, width_, height_);
       // The box itself takes no tap: a key's tap goes to the nearest part that does, which must be the card's room.
-      lv_obj_remove_flag(box_, LV_OBJ_FLAG_CLICKABLE);
+      lv_obj_set_clickable(box_, false);
       lv_obj_set_scrollable(box_, true);
       lv_obj_set_scroll_dir(box_, LV_DIR_VER);
       lv_obj_set_scrollbar_mode(box_, LV_SCROLLBAR_MODE_ACTIVE);
       room = box_;
     }
     const int count = static_cast<int>(plugin_->contact_count());
-    const int cells = scrolls_ ? std::clamp(count + columns_, columns_ * fit_rows, MOST) : columns_ * fit_rows;
+    const int cells = scrolls_ ? std::min(MOST, std::max(count + columns_, columns_ * fit_rows)) : columns_ * fit_rows;
     cells_.resize(std::max(0, cells));
     const int name_x = pad_ + icon_w_ + ui::px(8);
     const int state_w = beside_ ? ui::mm(22) : std::max(1, cell_w_ - name_x - pad_);
@@ -145,8 +144,11 @@ class ContactList {
       const bool rest = counting && i == room - 1;
       const bool there = i < contacts || rest;
       hide(cell.key, !there);
-      cell.index = i < contacts ? i : -1;
       cell.rest = rest;
+      if (i >= contacts) {
+        cell.stable_id.clear();
+        cell.account.clear();
+      }
       if (!there) continue;
       hide(cell.icon, rest);
       if (rest) {
@@ -156,6 +158,8 @@ class ContactList {
         continue;
       }
       const ContactView view = plugin_->contact(static_cast<size_t>(i));
+      cell.stable_id.assign(view.stable_id);
+      cell.account.assign(view.account);
       ui::set_text(cell.name, view.name);
       ui::set_color(cell.name, view.away ? theme::MUTED : theme::INK);
       ui::set_text(cell.state, view.state);
@@ -163,6 +167,8 @@ class ContactList {
       ui::set_text(cell.icon, ui::icon(view.icon));
       ui::set_tone(cell.icon, view.tone, theme::MUTED);
     }
+    if (box_ != nullptr && contacts < shown_) lv_obj_readjust_scroll(box_, LV_ANIM_OFF);
+    shown_ = contacts;
     hide(empty_, count > 0 || room == 0);
     if (count == 0) ui::set_text(empty_, plugin_->text(plugin_->registered() ? "no_contacts" : "offline"));
   }
@@ -178,7 +184,7 @@ class ContactList {
     for (const Cell &cell : cells_) {
       if (lv_obj_is_hidden(cell.key) || !cell.area.holds(at)) continue;
       if (cell.rest) return true;
-      if (cell.index >= 0) plugin_->dial(static_cast<size_t>(cell.index));
+      plugin_->dial(cell.stable_id, cell.account);
       return false;
     }
     return false;
@@ -188,13 +194,14 @@ class ContactList {
   struct Cell {
     lv_obj_t *key{nullptr}, *icon{nullptr}, *name{nullptr}, *state{nullptr};
     Area area;
-    int index{-1};
+    tessera::Text stable_id, account;
     bool rest{false};
   };
 
   VoipPhone *plugin_;
   bool scrolls_;
-  std::vector<Cell> cells_;
+  tessera::List<Cell> cells_;
+  int shown_{0};
   lv_obj_t *box_{nullptr}, *empty_{nullptr};
   int width_{0}, height_{0}, gap_{0}, pad_{0}, icon_w_{0}, row_h_{0}, columns_{1}, cell_w_{0};
   bool beside_{false};
@@ -234,7 +241,7 @@ class ContactsTile : public tessera::Tile {
       plugin_->show_call();
     } else if (!list_.fits() || list_.tap(tessera::tap_point())) {
       tessera::open_card(plugin_->plugin_id(), "contacts", "", tile_,
-                         title_.empty() ? plugin_->text("contacts") : title_);
+                         title_.empty() ? plugin_->text("contacts") : roomy::plain(title_));
     }
   }
 
@@ -250,7 +257,7 @@ class ContactsTile : public tessera::Tile {
   VoipPhone *plugin_;
   ContactList list_;
   lv_obj_t *icon_{nullptr}, *line_{nullptr};
-  std::string title_;
+  tessera::Text title_;
   int tile_{-1};
 };
 
@@ -529,6 +536,7 @@ size_t VoipPhone::contact_count() const {
   order_.clear();
   if (phone_ == nullptr) return 0;
   const size_t count = phone_->get_contact_count();
+  order_.reserve(count);
   for (int group = 0; group < 3; ++group) {
     for (size_t i = 0; i < count; ++i) {
       const voip_stack::ContactEntry *entry = phone_->get_contact(i);
@@ -547,6 +555,8 @@ ContactView VoipPhone::contact(size_t index) const {
   ContactView view;
   const voip_stack::ContactEntry *entry = entry_(index);
   if (entry == nullptr) return view;
+  view.stable_id = entry->stable_id();
+  view.account = phone_->get_contact_account_view(*entry);
   view.name = text_of({entry->name.data(), entry->name.size()});
   using voip_stack::ContactKind;
   switch (entry->kind) {
@@ -560,8 +570,7 @@ ContactView VoipPhone::contact(size_t index) const {
   }
 #ifdef USE_ESPHOME_VOIP_BLF
   using voip_stack::BlfState;
-  const voip_stack::BlfStatus status =
-      phone_->get_contact_blf(entry->stable_id(), phone_->get_contact_account_view(*entry));
+  const voip_stack::BlfStatus status = phone_->get_contact_blf(view.stable_id, view.account);
   const bool quiet = !status.available || status.state == BlfState::IDLE || status.state == BlfState::UNKNOWN;
   if (status.presence == voip_stack::PresenceState::CLOSED && quiet) {
     view.state = text("st_away");
@@ -597,11 +606,17 @@ ContactView VoipPhone::contact(size_t index) const {
   return view;
 }
 
-void VoipPhone::dial(size_t index) {
-  if (phone_ == nullptr || phase_ != Phase::IDLE) return;
-  const voip_stack::ContactEntry *entry = entry_(index);
-  if (entry == nullptr) return;
-  phone_->call_contact(text_of(entry->stable_id()), phone_->get_contact_account_view(*entry));
+void VoipPhone::dial(std::string_view stable_id, std::string_view account) {
+  if (phone_ == nullptr || phase_ != Phase::IDLE || stable_id.empty() || account.empty()) return;
+  // call_contact also accepts a SIP route. A different contact may have inherited that route since the last paint.
+  const size_t count = phone_->get_contact_count();
+  for (size_t i = 0; i < count; ++i) {
+    const auto *entry = phone_->get_contact(i);
+    if (entry != nullptr && entry->stable_id() == stable_id && phone_->get_contact_account_view(*entry) == account) {
+      phone_->call_contact(text_of(stable_id), account);
+      return;
+    }
+  }
 }
 
 CallView VoipPhone::call_view() const {

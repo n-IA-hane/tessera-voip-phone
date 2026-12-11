@@ -1,7 +1,7 @@
 #pragma once
 
 #include <string>
-#include <vector>
+#include <string_view>
 
 #include "esphome/core/component.h"
 #include "esphome/components/smart_display/plugin_api.h"
@@ -23,6 +23,8 @@ struct CallView {
 
 // One contact of the PBX directory as a row shows it.
 struct ContactView {
+  // Borrowed from the directory only while painting. Each key keeps its own copy.
+  std::string_view stable_id, account;
   std::string name;
   uint32_t icon{0};                           // what kind of contact it is, from Tessera's icon set
   std::string state;                          // "" when the PBX tells nothing about it
@@ -47,13 +49,13 @@ class VoipPhone : public Component, public tessera::Plugin {
   void before_update() override;
   bool settings(tessera::SettingsPage &page) override;
 
-  // For the tile, the card and the popup. contact() and dial() take a position of the order contact_count() made.
+  // Positions in contact_count() order are only for drawing. A tap uses the identity drawn on the key.
   Phase phase() const { return phase_; }
   bool registered() const;
   std::string line_text() const;
   size_t contact_count() const;
   ContactView contact(size_t index) const;
-  void dial(size_t index);
+  void dial(std::string_view stable_id, std::string_view account);
   CallView call_view() const;
   void show_call();
   void answer();
@@ -75,7 +77,7 @@ class VoipPhone : public Component, public tessera::Plugin {
   uint32_t last_ring_ms_{0};
   bool audio_held_{false};
   bool popup_dismissed_{false};
-  mutable std::vector<uint16_t> order_;  // list position to directory index, filled by contact_count()
+  mutable tessera::List<uint16_t> order_;  // list position to directory index, filled by contact_count()
 };
 
 }  // namespace esphome::voip_phone
