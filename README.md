@@ -14,10 +14,16 @@ On this Waveshare ESP32-P4 10.1-inch screen, the same **Phone contacts** tile ap
 
 ## Set up
 
-1. In Tessera open **Plugins > Add with a link**. Choose **Release** and paste `https://github.com/n-IA-hane/tessera-voip-phone`. To try the development version, choose **Test a branch** and enter `dev` in **Branch**.
-2. Select **Read the plugin**, review the plugin, choose your screen and confirm the installation. Wait for Tessera to build the firmware, install it and reconnect.
-3. In Home Assistant open **Settings > Devices & services > VoIP Stack**. Look for the screen's SIP account and check that it is connected. Home Assistant supplies the phone credentials through the screen's existing ESPHome API.
-4. In the screen's **Layout** editor add **Plugins > Phone contacts** and save. Give the tile a few rows to show more contacts.
+1. In Tessera, open **Plugins > Add with a link** and select **Release**.
+2. Paste the following URL into **GitHub link** and select **Read the plugin**.
+
+   ```text
+   https://github.com/n-IA-hane/tessera-voip-phone
+   ```
+
+3. Choose your screen and confirm the installation. Tessera downloads the latest stable release, builds the firmware and installs it. Wait for the screen to reconnect.
+4. In Home Assistant open **Settings > Devices & services > VoIP Stack**. Look for the screen's SIP account and check that it is connected. Home Assistant supplies the phone credentials through the screen's existing ESPHome API.
+5. In the screen's **Layout** editor add **Plugins > Phone contacts** and save. Give the tile a few rows to show more contacts.
 
 The phone and ringtone are included in the plugin. Tessera handles the build without custom YAML or a separate firmware checkout. **Calls can arrive before you add the tile.** Adding or moving the tile only changes the layout. To remove the phone, uninstall the plugin from the screen and let Tessera update its firmware.
 
@@ -44,7 +50,7 @@ Tap **+12** on the 2×2 tile to see the other twelve contacts alongside the thre
 
 The plugin uses the board's own audio devices. The directory holds up to 64 entries and the phone requests live status for up to 16 contacts. Echo cancellation depends on the screen. Calls are audio only.
 
-Incoming audio calls were tried on the Waveshare ESP32-P4 10.1-inch screen. The Guition JC4880P443 profile was checked through ESPHome source generation only. Other boards with the required hardware have not been tested.
+Incoming audio calls were tried on the Waveshare ESP32-P4 10.1-inch screen. The Guition JC4880P443 and CrowPanel 10.1-inch profiles were checked through ESPHome source generation only. Other boards with the required hardware have not been tested.
 
 Tessera uses the editor language for the plugin page and the firmware language for the screen. English is the fallback. Italian is also available.
 
