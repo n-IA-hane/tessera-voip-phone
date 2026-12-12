@@ -23,7 +23,9 @@
   },
   "app": {
     "name": "Telefono VoIP Stack",
-    "summary": "Chiama e ricevi con VoIP Stack per Home Assistant. Vedi chi è disponibile e chiama con un tocco.",
+    "summary": "Chiama e ricevi con VoIP Stack o un centralino SIP esterno. Tocca un contatto per chiamare.",
+    "external_pbx": "Centralino SIP esterno",
+    "external_pbx_hint": "Usa il tuo centralino al posto di VoIP Stack. Dopo l’installazione usa l’azione ESPHome set_account del pannello con ID account pbx.",
     "tile_name": "Contatti telefono",
     "tile_example": "Cucina · Disponibile",
     "card_name": "Contatti",

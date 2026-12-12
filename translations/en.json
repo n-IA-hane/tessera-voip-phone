@@ -23,7 +23,9 @@
   },
   "app": {
     "name": "VoIP Stack Phone",
-    "summary": "Make and receive calls with VoIP Stack for Home Assistant. See who is available and call with one tap.",
+    "summary": "Make and receive calls with VoIP Stack or an external SIP PBX. Tap a contact to call.",
+    "external_pbx": "External SIP PBX",
+    "external_pbx_hint": "Use your own PBX instead of VoIP Stack. After installation, use the screen’s ESPHome set_account action with account ID pbx.",
     "tile_name": "Phone contacts",
     "tile_example": "Kitchen · Available",
     "card_name": "Contacts",

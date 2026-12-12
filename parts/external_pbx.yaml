@@ -1,0 +1,35 @@
+# Loaded after plugin.yaml only on screens with External SIP PBX enabled.
+voip_stack:
+  ha_integration:
+    auto_register: false
+  registration:
+    storage_profile: pbx
+    max_accounts: 1
+    accept_direct_calls: false
+    accounts: []
+  on_registration_state:
+    - if:
+        condition:
+          lambda: return account_id == "pbx" && state == "registered";
+        then:
+          - voip_stack.select_line: { id: voip_phone_sip, line: pbx }
+  blf:
+    account_id: pbx
+    presence: false
+    pickup_prefix: ""
+  audio:
+    codecs:
+      - codec: g722
+        tx:
+          - {sample_rate: 16000, frame_ms: 20}
+          - {sample_rate: 16000, frame_ms: 10}
+        rx:
+          - {sample_rate: 16000, frame_ms: 20}
+          - {sample_rate: 16000, frame_ms: 10}
+
+# Leave the directory idle unless the user configures one. Use dedicated LDAP
+# credentials so a directory server never receives the SIP password.
+ldap_directory:
+  managed_by_ha: false
+  account_id: ""
+  api_actions: true

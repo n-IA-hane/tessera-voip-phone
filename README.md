@@ -8,7 +8,7 @@ On this Waveshare ESP32-P4 10.1-inch screen, the same **Phone contacts** tile ap
 
 ## Before you start
 
-- Install [VoIP Stack](https://github.com/n-IA-hane/esphome-intercom) in Home Assistant.
+- Choose [VoIP Stack](https://github.com/n-IA-hane/esphome-intercom) in Home Assistant (the default) or an existing SIP PBX such as Asterisk or FreeSWITCH. For an external PBX, enable G.722 on the extension. You do not need the VoIP Stack integration.
 - Set up a Tessera screen with a microphone, speaker and PSRAM. Check that the screen is online in the ESPHome integration in the same Home Assistant instance.
 - The screen needs local network access to the PBX for calls (SIP and RTP) and contacts (LDAP). Tessera needs internet access to download the plugin and build dependencies.
 
@@ -21,11 +21,38 @@ On this Waveshare ESP32-P4 10.1-inch screen, the same **Phone contacts** tile ap
    https://github.com/n-IA-hane/tessera-voip-phone
    ```
 
-3. Choose your screen and confirm the installation. Tessera downloads the latest stable release, builds the firmware and installs it. Wait for the screen to reconnect.
-4. In Home Assistant open **Settings > Devices & services > VoIP Stack**. Look for the screen's SIP account and check that it is connected. Home Assistant supplies the phone credentials through the screen's existing ESPHome API.
+3. Choose your screen. For your own PBX, turn on **External SIP PBX**. Leave it off for automatic setup with VoIP Stack. Confirm the installation and wait for the screen to reconnect.
+4. With VoIP Stack, check the screen's account under **Settings > Devices & services > VoIP Stack**. With an external PBX, follow the steps below.
 5. In the screen's **Layout** editor add **Plugins > Phone contacts** and save. Give the tile a few rows to show more contacts.
 
 The phone and ringtone are included in the plugin. Tessera handles the build without custom YAML or a separate firmware checkout. **Calls can arrive before you add the tile.** Adding or moving the tile only changes the layout. To remove the phone, uninstall the plugin from the screen and let Tessera update its firmware.
+
+## External SIP PBX
+
+In Home Assistant, open **Developer tools > Actions** and select the screen’s ESPHome **set_account** action. Use the actual action name for your screen. Keep the account ID `pbx` and replace the example server, extension and password:
+
+```yaml
+action: esphome.kitchen_set_account
+data:
+  account_id: pbx
+  registrar: "pbx.example.org"
+  port: 5060
+  domain: ""
+  username: "201"
+  auth_username: ""
+  password: "replace-with-the-extension-password"
+  proxy: ""
+  proxy_port: 5060
+  transport: udp
+  expires: 3600
+  persist: true
+```
+
+Use your PBX's SIP domain and authentication ID if different. Transport can be `udp` or `tcp`. The screen stores the account locally. Keep credentials out of shared YAML and screenshots. When the line shows **Ready**, call the extension from another phone.
+
+To call out, run the screen’s **add_contact** action with `entry: "202"` and tap **202**. Manual contacts last until restart. To restore them, run the action when the screen reconnects. For a directory, use **configure_ldap_directory** and **configure_ldap_credentials** with separate LDAP credentials and full SIP addresses in `labeledURI`. Live status depends on the PBX's dialog subscriptions.
+
+To switch back, turn off **External SIP PBX** and rebuild. The two modes keep separate saved accounts. Before changing or deleting credentials, end any call, run **unregister_account** with `account_id: pbx` and wait for the line to go offline. Then run **set_account** again to change them or **reset_account** with `account_id: pbx` to forget them.
 
 ## Use the phone
 

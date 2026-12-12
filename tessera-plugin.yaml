@@ -1,6 +1,6 @@
 # The manifest: what the Tessera app shows for this plugin. Every name and hint is a key into translations/.
 id: voip_phone
-version: 2026.12.0
+version: 2026.12.1
 api: "0.31"
 icon: phone
 maintainer: n-IA-hane
@@ -13,6 +13,12 @@ requires:
   features: [microphone, speaker]
 boards: any
 flash_kb: 700
+parts:
+  - id: external_pbx
+    file: parts/external_pbx.yaml
+    label: external_pbx
+    hint: external_pbx_hint
+    default: false
 tiles:
   # The contacts of the PBX with their live state: a tap on one calls it. A tile too small for a row opens the card.
   - id: contacts

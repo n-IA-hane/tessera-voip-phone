@@ -21,7 +21,11 @@ static constexpr uint32_t ICON_GROUP = 0xF0849;    // account-group
 static constexpr uint32_t ICON_AUTOMATION = 0xF06A9;  // robot
 static constexpr uint32_t ICON_SERVICE = 0xF0493;  // cog: a queue, paging, a conference
 static constexpr uint32_t RING_EVERY_MS = 3000;
+#ifdef USE_VOIP_HA_AUTO_REGISTER
 static constexpr const char *ACCOUNT = "ha";
+#else
+static constexpr const char *ACCOUNT = "pbx";
+#endif
 
 static std::string text_of(std::string_view view) { return {view.data(), view.size()}; }
 

@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026.12.1
+
+- Choose **External SIP PBX** per screen to register an extension with the ESPHome **set_account** action. This option adds G.722 and keeps the external account separate from automatic VoIP Stack setup.
+- Existing screens keep automatic setup by default.
+
 ## 2026.12.0
 
 - Install the phone through Tessera using the existing ESPHome API and the bundled VoIP Stack components.
