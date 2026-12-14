@@ -2,9 +2,13 @@
 
 Turn a Tessera screen into a phone. Tap a contact to call it, see who is available, and answer incoming calls from any page.
 
+![Incoming audio call from Reception with Answer and Decline buttons, over the contact tiles](docs/screenshots/incoming-call.png)
+
+When someone calls, a popup appears over the current page with the caller's name. Tap **Answer** or **Decline**.
+
 ![Four sizes of the Phone contacts tile on a Tessera screen](docs/screenshots/dashboard.png)
 
-The picture shows the **Phone contacts** tile in four sizes on a Waveshare ESP32-P4 10.1-inch screen. A larger tile shows more contacts.
+The **Phone contacts** tile in four sizes on a Waveshare ESP32-P4 10.1-inch screen. A larger tile shows more contacts.
 
 ## Choose your setup
 
@@ -192,12 +196,6 @@ What the messages mean:
 | **Ready** | The phone is registered and can call. | Nothing. |
 | **Not registered** | The phone has no connection to the PBX. | That the screen is online in ESPHome, then its account. |
 | **No contacts yet** | The phone is registered but its contact list is empty. | Setup A: that other phones exist in VoIP Stack. Setup C: [add contacts](#5-add-contacts). |
-
-## Answer a call
-
-When someone calls, a popup appears over the current page with the caller's name. Tap **Answer** or **Decline**.
-
-![Incoming audio call from Reception with Answer and Decline controls](docs/screenshots/incoming-call.png)
 
 ## Open the full directory
 
