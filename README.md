@@ -8,7 +8,7 @@ On this Waveshare ESP32-P4 10.1-inch screen, the same **Phone contacts** tile ap
 
 ## Before you start
 
-- Choose [VoIP Stack](https://github.com/n-IA-hane/esphome-intercom) in Home Assistant (the default) or an existing SIP PBX such as Asterisk or FreeSWITCH. For an external PBX, enable G.722 on the extension. You do not need the VoIP Stack integration.
+- Choose [VoIP Stack](https://github.com/n-IA-hane/esphome-intercom) in Home Assistant (the default) or an existing SIP PBX such as Asterisk or FreeSWITCH. To use both, keep the default setup and [add a second line](#register-the-screen-to-another-pbx).
 - Set up a Tessera screen with a microphone, speaker and PSRAM. Check that the screen is online in the ESPHome integration in the same Home Assistant instance.
 - The screen needs local network access to the PBX for calls (SIP and RTP) and contacts (LDAP). Tessera needs internet access to download the plugin and build dependencies.
 
@@ -21,13 +21,43 @@ On this Waveshare ESP32-P4 10.1-inch screen, the same **Phone contacts** tile ap
    https://github.com/n-IA-hane/tessera-voip-phone
    ```
 
-3. Choose your screen. For your own PBX, turn on **External SIP PBX**. Leave it off for automatic setup with VoIP Stack. Confirm the installation and wait for the screen to reconnect.
-4. With VoIP Stack, check the screen's account under **Settings > Devices & services > VoIP Stack**. With an external PBX, follow the steps below.
+3. Choose your screen. Use the default setup for VoIP Stack. If your version offers **External SIP PBX**, enable it only to replace VoIP Stack with another PBX. Confirm the installation and wait for the screen to reconnect.
+4. With VoIP Stack, check the screen's account under **Settings > Devices & services > VoIP Stack**. For an external PBX alone, follow [External SIP PBX](#external-sip-pbx).
 5. In the screen's **Layout** editor add **Plugins > Phone contacts** and save. Give the tile a few rows to show more contacts.
 
 The phone and ringtone are included in the plugin. Tessera handles the build without custom YAML or a separate firmware checkout. **Calls can arrive before you add the tile.** Adding or moving the tile only changes the layout. To remove the phone, uninstall the plugin from the screen and let Tessera update its firmware.
 
+## Register the screen to another PBX
+
+To keep VoIP Stack and add a second line, leave **External SIP PBX** off. That option is for [using another PBX on its own](#external-sip-pbx). If you use release 2026.12.0, go straight to step 1.
+
+1. In Tessera, open the screen's **⋯** menu and choose **Override YAML**.
+2. Add the following block, keeping any other overrides. If you already have a `voip_stack:` section, merge the settings under it. Replace the server, extension and password with the details from your PBX.
+
+   ```yaml
+   voip_stack:
+     registration:
+       accounts:
+         - account_id: external
+           registrar: pbx.example.org
+           username: "201"
+           password: "replace-with-the-extension-password"
+           transport: udp
+   ```
+
+3. Choose **Save & check**. Once the profile is valid, build and install the firmware. The phone keeps `ha` as its default line and registers `external` at each boot.
+
+If you manage the screen's ESPHome `secrets.yaml`, add `pbx_password` there and replace the password line with `password: !secret pbx_password`. Keep credentials out of screenshots and shared configuration files.
+
+**Phone contacts** and their live status still come from VoIP Stack. The second PBX needs a codec in common with the phone. The default plugin offers L16 PCM.
+
+To call extension 202 on the second PBX, choose the screen's **start_call_on_line** action in Home Assistant and set `dest` to `"202"`, `line` to `external` and both video options to `false`.
+
+To remove the second line, delete its entry from the override, remove any empty sections, then rebuild and install. Leave the VoIP Stack account in place.
+
 ## External SIP PBX
+
+This mode uses the external PBX alone. Enable G.722 on the extension. You do not need the VoIP Stack integration.
 
 In Home Assistant, open **Developer tools > Actions** and select the screen’s ESPHome **set_account** action. Use the actual action name for your screen. Keep the account ID `pbx` and replace the example server, extension and password:
 
