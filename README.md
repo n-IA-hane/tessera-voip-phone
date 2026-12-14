@@ -25,7 +25,7 @@ If you are not sure, use setup A.
 - The screen must reach the PBX on your local network.
 - Tessera needs internet access to download the plugin and build the firmware.
 
-## Install the plugin
+## Set up
 
 1. In Tessera, open **Plugins > Add with a link** and select **Release**.
 2. Paste this address into **GitHub link** and select **Read the plugin**:
