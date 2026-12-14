@@ -1,38 +1,63 @@
 # VoIP Stack Phone
 
-Make and receive audio calls on a Tessera screen. Tap a contact to call, see who is available and answer incoming calls from any page.
+Turn a Tessera screen into a phone. Tap a contact to call it, see who is available, and answer incoming calls from any page.
 
 ![Four sizes of the Phone contacts tile on a Tessera screen](docs/screenshots/dashboard.png)
 
-On this Waveshare ESP32-P4 10.1-inch screen, the same **Phone contacts** tile appears in four sizes. Each tile shows as many contacts as fit. The screen shows live call states for 15 demo contacts.
+The picture shows the **Phone contacts** tile in four sizes on a Waveshare ESP32-P4 10.1-inch screen. A larger tile shows more contacts.
+
+## Choose your setup
+
+The phone needs a PBX, the telephone server that connects the calls. Pick one of these three setups:
+
+| Setup | Use it when | What you do |
+| --- | --- | --- |
+| **A. VoIP Stack** (default) | You use [VoIP Stack](https://github.com/n-IA-hane/esphome-intercom) in Home Assistant. | Install the plugin. Nothing else. |
+| **B. VoIP Stack and a second PBX** | You use VoIP Stack and also want an extension on another PBX, such as Asterisk or FreeSWITCH. | Install the plugin, then [add the second line](#b-add-a-second-pbx-next-to-voip-stack). |
+| **C. Another PBX only** | You do not use VoIP Stack. | Install the plugin with **External SIP PBX** turned on, then [send the account to the screen](#c-use-another-pbx-without-voip-stack). |
+
+If you are not sure, use setup A.
 
 ## Before you start
 
-- Choose [VoIP Stack](https://github.com/n-IA-hane/esphome-intercom) in Home Assistant (the default) or an existing SIP PBX such as Asterisk or FreeSWITCH. To use both, keep the default setup and [add a second line](#register-the-screen-to-another-pbx).
-- Set up a Tessera screen with a microphone, speaker and PSRAM. Check that the screen is online in the ESPHome integration in the same Home Assistant instance.
-- The screen needs local network access to the PBX for calls (SIP and RTP) and contacts (LDAP). Tessera needs internet access to download the plugin and build dependencies.
+- The screen needs a microphone, a speaker and PSRAM.
+- The screen must be online in the ESPHome integration of Home Assistant. All three setups need this, including setup C.
+- The screen must reach the PBX on your local network.
+- Tessera needs internet access to download the plugin and build the firmware.
 
-## Set up
+## Install the plugin
 
 1. In Tessera, open **Plugins > Add with a link** and select **Release**.
-2. Paste the following URL into **GitHub link** and select **Read the plugin**.
+2. Paste this address into **GitHub link** and select **Read the plugin**:
 
    ```text
    https://github.com/n-IA-hane/tessera-voip-phone
    ```
 
-3. Choose your screen. Use the default setup for VoIP Stack. If your version offers **External SIP PBX**, enable it only to replace VoIP Stack with another PBX. Confirm the installation and wait for the screen to reconnect.
-4. With VoIP Stack, check the screen's account under **Settings > Devices & services > VoIP Stack**. For an external PBX alone, follow [External SIP PBX](#external-sip-pbx).
-5. In the screen's **Layout** editor add **Plugins > Phone contacts** and save. Give the tile a few rows to show more contacts.
+3. Choose your screen.
+   - For setup A or B, leave **External SIP PBX** off.
+   - For setup C, turn **External SIP PBX** on.
+4. Confirm. Tessera builds the firmware and updates the screen. Wait until the screen is back online.
+5. Open the screen's **Layout** editor, add **Plugins > Phone contacts** and save. Give the tile a few rows to show more contacts.
 
-The phone and ringtone are included in the plugin. Tessera handles the build without custom YAML or a separate firmware checkout. **Calls can arrive before you add the tile.** Adding or moving the tile only changes the layout. To remove the phone, uninstall the plugin from the screen and let Tessera update its firmware.
+The plugin includes the phone and the ringtone. You do not write any YAML for setup A.
 
-## Register the screen to another PBX
+**Calls can arrive before you add the tile.** The tile only shows the contacts. To remove the phone, remove the plugin from the screen and let Tessera update the firmware.
 
-To keep VoIP Stack and add a second line, leave **External SIP PBX** off. That option is for [using another PBX on its own](#external-sip-pbx). If you use release 2026.12.0, go straight to step 1.
+## A. VoIP Stack
+
+There is nothing to configure. Home Assistant finds the screen and creates its phone account by itself.
+
+To check it, open **Settings > Devices & services > VoIP Stack** in Home Assistant. The screen appears there as a phone account. On the screen, the phone line shows **Ready**.
+
+## B. Add a second PBX next to VoIP Stack
+
+The screen keeps its VoIP Stack account and gets a second extension on another PBX. Leave **External SIP PBX** off for this setup.
+
+You need three things from the other PBX: its address, the extension number and the extension password.
 
 1. In Tessera, open the screen's **⋯** menu and choose **Override YAML**.
-2. Add the following block, keeping any other overrides. If you already have a `voip_stack:` section, merge the settings under it. Replace the server, extension and password with the details from your PBX.
+2. Add this block and replace the three example values with your own:
 
    ```yaml
    voip_stack:
@@ -41,74 +66,161 @@ To keep VoIP Stack and add a second line, leave **External SIP PBX** off. That o
          - account_id: external
            registrar: pbx.example.org
            username: "201"
-           password: "replace-with-the-extension-password"
+           password: "the-extension-password"
            transport: udp
    ```
 
-3. Choose **Save & check**. Once the profile is valid, build and install the firmware. The phone keeps `ha` as its default line and registers `external` at each boot.
+   | Line | Meaning |
+   | --- | --- |
+   | `account_id` | The name of this line on the screen. Keep `external`. |
+   | `registrar` | The address of the other PBX: a host name or an IP address. |
+   | `username` | The extension number. |
+   | `password` | The password of that extension. |
+   | `transport` | `udp` or `tcp`, whichever your PBX uses. Most use `udp`. |
 
-If you manage the screen's ESPHome `secrets.yaml`, add `pbx_password` there and replace the password line with `password: !secret pbx_password`. Keep credentials out of screenshots and shared configuration files.
+   If the file already holds other settings, keep them. If it already has a `voip_stack:` section, put `registration:` inside that section instead of adding a second one.
 
-**Phone contacts** and their live status still come from VoIP Stack. The second PBX needs a codec in common with the phone. The default plugin offers L16 PCM.
+3. Choose **Save & check**. When Tessera reports the file as valid, build and install the firmware.
 
-To call extension 202 on the second PBX, choose the screen's **start_call_on_line** action in Home Assistant and set `dest` to `"202"`, `line` to `external` and both video options to `false`.
+After the update the screen registers both lines at every start.
 
-To remove the second line, delete its entry from the override, remove any empty sections, then rebuild and install. Leave the VoIP Stack account in place.
+What to expect with two lines:
 
-## External SIP PBX
+- **Calls to your second extension ring on the screen** like any other call.
+- **The contact list still comes from VoIP Stack only.** Tapping a contact calls it through VoIP Stack.
+- **To call a number on the second PBX**, use Home Assistant. Open **Developer tools > Actions**, type `start_call_on_line` and choose the action of your screen. Set `dest` to the number to call, for example `"202"`, `line` to `external`, and both video options to `false`.
+- **The second PBX must accept L16 audio**, the uncompressed format this setup uses. If the PBX rejects calls because no audio format matches, enable L16 on the extension. If your PBX cannot do that, use setup C, which uses G.722.
 
-This mode uses the external PBX alone. Enable G.722 on the extension. You do not need the VoIP Stack integration.
+To keep the password out of this file, add `pbx_password: "the-extension-password"` to the ESPHome `secrets.yaml` and write `password: !secret pbx_password` in the block above.
 
-In Home Assistant, open **Developer tools > Actions** and select the screen’s ESPHome **set_account** action. Use the actual action name for your screen. Keep the account ID `pbx` and replace the example server, extension and password:
+To remove the second line, delete the block from the Override YAML, then build and install again. The VoIP Stack account stays.
 
-```yaml
-action: esphome.kitchen_set_account
-data:
-  account_id: pbx
-  registrar: "pbx.example.org"
-  port: 5060
-  domain: ""
-  username: "201"
-  auth_username: ""
-  password: "replace-with-the-extension-password"
-  proxy: ""
-  proxy_port: 5060
-  transport: udp
-  expires: 3600
-  persist: true
-```
+## C. Use another PBX without VoIP Stack
 
-Use your PBX's SIP domain and authentication ID if different. Transport can be `udp` or `tcp`. The screen stores the account locally. Keep credentials out of shared YAML and screenshots. When the line shows **Ready**, call the extension from another phone.
+The screen registers to your own PBX only. You do not need the VoIP Stack integration, but the screen must still be in the ESPHome integration of Home Assistant, because that is how you send it the account.
 
-To call out, run the screen’s **add_contact** action with `entry: "202"` and tap **202**. Manual contacts last until restart. To restore them, run the action when the screen reconnects. For a directory, use **configure_ldap_directory** and **configure_ldap_credentials** with separate LDAP credentials and full SIP addresses in `labeledURI`. Live status depends on the PBX's dialog subscriptions.
+### 1. Turn the option on
 
-To switch back, turn off **External SIP PBX** and rebuild. The two modes keep separate saved accounts. Before changing or deleting credentials, end any call, run **unregister_account** with `account_id: pbx` and wait for the line to go offline. Then run **set_account** again to change them or **reset_account** with `account_id: pbx` to forget them.
+Turn **External SIP PBX** on when you install the plugin. If the plugin is already installed, open the screen's **Plugins** tab in Tessera, open **VoIP Stack Phone**, turn **External SIP PBX** on under **When building** and choose **Save and build**.
+
+### 2. Prepare the extension on your PBX
+
+Create an extension for the screen and enable the **G.722** audio format on it. This setup uses G.722 only.
+
+### 3. Send the account to the screen
+
+1. In Home Assistant, open **Developer tools > Actions**.
+2. Type `set_account` in the action field and choose the action of your screen. Its name starts with `esphome.` followed by the name of the screen, for example `esphome.kitchen_set_account`.
+3. Switch to YAML mode, paste this text and replace the three example values with your own:
+
+   ```yaml
+   action: esphome.kitchen_set_account
+   data:
+     account_id: pbx
+     registrar: "pbx.example.org"
+     username: "201"
+     password: "the-extension-password"
+     port: 5060
+     transport: udp
+     domain: ""
+     auth_username: ""
+     proxy: ""
+     proxy_port: 5060
+     expires: 3600
+     persist: true
+   ```
+
+4. Choose **Perform action**.
+
+The screen saves the account and registers again by itself after every restart. You only do this once.
+
+You always change these lines:
+
+| Line | Meaning |
+| --- | --- |
+| `action` | The action of your own screen, as chosen in step 2. |
+| `registrar` | The address of your PBX: a host name or an IP address. |
+| `username` | The extension number. |
+| `password` | The password of that extension. |
+
+You can leave the other lines as they are. Home Assistant needs all of them to be present, so do not delete any.
+
+| Line | Change it when |
+| --- | --- |
+| `account_id` | Never. Keep `pbx`. |
+| `port` | Your PBX listens on a port other than 5060. |
+| `transport` | Your PBX uses `tcp` instead of `udp`. |
+| `domain` | Your PBX uses a SIP domain different from its address. Empty means "same as `registrar`". |
+| `auth_username` | Your PBX uses a login name different from the extension number. Empty means "same as `username`". |
+| `proxy`, `proxy_port` | Your PBX is reached through an outbound proxy. Empty means no proxy. |
+| `expires` | You want the screen to renew its registration more or less often. The value is in seconds. |
+| `persist` | Never. `true` makes the screen remember the account. |
+
+### 4. Check that it works
+
+The phone line on the screen shows **Ready**. Call the extension from another phone: the screen rings.
+
+If the line stays on **Not registered**, check the address, the extension number and the password, and that the extension exists on the PBX.
+
+### 5. Add contacts
+
+Without VoIP Stack the contact list starts empty. You have two ways to fill it:
+
+- **A few numbers by hand.** Run the screen's `add_contact` action with `entry: "202"`. The number appears in the list and a tap calls it. These contacts are lost when the screen restarts, so use a Home Assistant automation to add them again when the screen comes back online.
+- **A directory from your PBX.** If your PBX offers an LDAP directory, run the screen's `configure_ldap_directory` and `configure_ldap_credentials` actions. Use a separate directory login, not the extension password. Each directory entry needs a full SIP address in its `labeledURI` field.
+
+The coloured status next to each contact only appears if your PBX supports status subscriptions (BLF).
+
+### Change or remove the account
+
+End any call first.
+
+- **To change the account:** run `unregister_account` with `account_id: pbx`, wait until the line shows **Not registered**, then run `set_account` again with the new values.
+- **To delete the account:** run `unregister_account` with `account_id: pbx`, wait until the line shows **Not registered**, then run `reset_account` with `account_id: pbx`.
+- **To go back to VoIP Stack:** turn **External SIP PBX** off under **When building** and choose **Save and build**. The two setups keep their accounts separately, so the VoIP Stack account comes back by itself.
 
 ## Use the phone
 
-- Tap a name to call. Tap **+N** for the full, scrollable list. A small tile with only the line status opens the same list.
-- The call popup shows the caller, call controls and elapsed time. The top bar shows the current call.
-- The phone settings show the line status and let you change **Answer automatically** and **Do not disturb**.
-- **Not registered** means the phone has no active PBX registration. Check the screen's ESPHome connection and its SIP account first. **No contacts yet** means the phone is registered but its directory is empty.
+- **Call:** tap a name. Tap **+N** to open the full list and scroll through it. A tile too small to show names opens the same list.
+- **During a call:** a popup shows who you are talking to, the call controls and the elapsed time. The top bar shows the call on every page.
+- **Settings:** the phone settings show the state of the line and let you turn **Answer automatically** and **Do not disturb** on or off.
+
+What the messages mean:
+
+| Message | Meaning | What to check |
+| --- | --- | --- |
+| **Ready** | The phone is registered and can call. | Nothing. |
+| **Not registered** | The phone has no connection to the PBX. | That the screen is online in ESPHome, then its account. |
+| **No contacts yet** | The phone is registered but its contact list is empty. | Setup A: that other phones exist in VoIP Stack. Setup C: [add contacts](#5-add-contacts). |
 
 ## Answer a call
 
-When Reception calls, the popup shows who is calling over the current page. Tap **Answer** or **Decline**.
+When someone calls, a popup appears over the current page with the caller's name. Tap **Answer** or **Decline**.
 
 ![Incoming audio call from Reception with Answer and Decline controls](docs/screenshots/incoming-call.png)
 
 ## Open the full directory
 
-Tap **+12** on the 2×2 tile to see the other twelve contacts alongside the three already visible. The back arrow returns to the dashboard.
+A small tile shows only the first contacts and a **+N** button with the number of contacts left. Tap it to see them all. The back arrow returns to the dashboard.
 
 ![All 15 contacts with live status, including ringing, on hold and in a call](docs/screenshots/contacts.png)
 
-## Compatibility
+## Limits
 
-The plugin uses the board's own audio devices. The directory holds up to 64 entries and the phone requests live status for up to 16 contacts. Echo cancellation depends on the screen. Calls are audio only.
+- Calls are audio only.
+- The directory holds up to 64 contacts. The phone follows the live status of up to 16 of them.
+- The plugin uses the microphone and speaker of the board. Echo cancellation depends on the screen.
 
-Incoming audio calls were tried on the Waveshare ESP32-P4 10.1-inch screen. The Guition JC4880P443 and CrowPanel 10.1-inch profiles were checked through ESPHome source generation only. Other boards with the required hardware have not been tested.
+## Tested screens
 
-Tessera uses the editor language for the plugin page and the firmware language for the screen. English is the fallback. Italian is also available.
+- **Waveshare ESP32-P4 10.1-inch:** incoming audio calls were tried on the real screen.
+- **Guition JC4880P443 and CrowPanel 10.1-inch:** only the firmware generation was checked, no call was made.
+- **Other screens** with a microphone, a speaker and PSRAM have not been tested.
+
+## Languages
+
+The plugin page follows the language of the Tessera editor. The phone on the screen follows the language of the firmware. English and Italian are available, with English as the fallback.
+
+## Versions
 
 The bundled [ESPHome VoIP Stack](https://github.com/n-IA-hane/esphome-voip-stack) revision is recorded in [VOIP_STACK_VERSION](components/VOIP_STACK_VERSION).
