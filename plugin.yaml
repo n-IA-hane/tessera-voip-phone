@@ -1,3 +1,8 @@
+# From https://github.com/n-IA-hane/tessera-voip-phone
+# If my work has helped you, please consider a donation.
+# Your support helps me maintain this project and build new ones.
+# https://github.com/sponsors/n-IA-hane
+
 # What a screen gets when it takes this plugin: a standard SIP phone (VoIP Stack firmware) on the board's own
 # microphone and speaker, and the component that draws it. Home Assistant's VoIP Stack integration finds the
 # screen by its ESPHome entities and enrolls it as a phone account by itself: no username or password here.

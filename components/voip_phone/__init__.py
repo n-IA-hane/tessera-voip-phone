@@ -1,3 +1,8 @@
+# From https://github.com/n-IA-hane/tessera-voip-phone
+# If my work has helped you, please consider a donation.
+# Your support helps me maintain this project and build new ones.
+# https://github.com/sponsors/n-IA-hane
+
 """VoIP phone: the ESPHome side. The SIP phone itself is the voip_stack component of plugin.yaml; this component
 draws it (contacts on a tile and a card, a call in a popup, the line in the top bar), takes the taps and rings.
 register_plugin() reads the id, version, tile memory and the screen's texts from the manifest and translations/."""
