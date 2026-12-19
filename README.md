@@ -1,6 +1,6 @@
 # VoIP Stack Phone
 
-Turn a Tessera screen into a phone. Tap a contact to call it, see who is available, and answer incoming calls from any page.
+Turn a Tessera screen into a phone. Call a room with [one tap](#call-a-room-with-one-tap), see who is available in the directory and answer incoming calls from any page.
 
 ![Incoming audio call from Reception with Answer and Decline buttons, over the contact tiles](docs/screenshots/incoming-call.png)
 
@@ -42,11 +42,23 @@ If you are not sure, use setup A.
    - For setup A or B, leave **External SIP PBX** off.
    - For setup C, turn **External SIP PBX** on.
 4. Confirm. Tessera builds the firmware and updates the screen. Wait until the screen is back online.
-5. Open the screen's **Layout** editor, add **Plugins > Phone contacts** and save. Give the tile a few rows to show more contacts.
+5. In **Layout**, add **Plugins > Phone contacts** for the directory or [**Plugins > Speed dial**](#call-a-room-with-one-tap) for one phone. You can use both on the same page. Save the layout.
 
 The plugin includes the phone and the ringtone. You do not write any YAML for setup A.
 
-**Calls can arrive before you add the tile.** The tile only shows the contacts. To remove the phone, remove the plugin from the screen and let Tessera update the firmware.
+**Calls can arrive before you add a tile.** To remove the phone, remove the plugin from the screen and let Tessera update the firmware.
+
+## Call a room with one tap
+
+Say the living room phone has extension `202`. Put its call button next to the lights on the Living Room page.
+
+1. In **Layout**, open the page and add **Plugins > Speed dial**.
+2. Set **Name** to `Living Room`. Under **Options**, enter `202` in **Destination**. You can also use the phone's SIP username. Keep any leading zeros.
+3. Save the layout. Tap **Living Room** on the screen to call immediately, even with an empty directory.
+
+Add a tile for each room you want to call. Each tile dials its own **Destination**. If the extension changes, update that field. Changing **Name** only changes the label.
+
+Speed dial uses VoIP Stack in setups A and B and your own PBX in setup C. A missing destination or an unregistered line prevents a call. During a call, tap the tile to bring back the call controls.
 
 ## A. VoIP Stack
 
@@ -185,7 +197,8 @@ End any call first.
 
 ## Use the phone
 
-- **Call:** tap a name. Tap **+N** to open the full list and scroll through it. A tile too small to show names opens the same list.
+- Tap a **Speed dial** tile to call its destination.
+- In **Phone contacts**, tap a name to call. Tap **+N** to open the full list and scroll through it. A tile too small to show names opens the same list.
 - **During a call:** a popup shows who you are talking to, the call controls and the elapsed time. The top bar shows the call on every page.
 - **Settings:** the phone settings show the state of the line and let you turn **Answer automatically** and **Do not disturb** on or off.
 
@@ -196,6 +209,7 @@ What the messages mean:
 | **Ready** | The phone is registered and can call. | Nothing. |
 | **Not registered** | The phone has no connection to the PBX. | That the screen is online in ESPHome, then its account. |
 | **No contacts yet** | The phone is registered but its contact list is empty. | Setup A: that other phones exist in VoIP Stack. Setup C: [add contacts](#5-add-contacts). |
+| **Set destination** | The Speed dial tile needs a valid destination. | In **Layout**, enter an extension or SIP username in **Destination**. |
 
 ## Open the full directory
 
@@ -214,6 +228,7 @@ A small tile shows only the first contacts and a **+N** button with the number o
 - **Waveshare ESP32-P4 10.1-inch:** incoming audio calls were tried on the real screen.
 - **Guition JC4880P443 and CrowPanel 10.1-inch:** only the firmware generation was checked, no call was made.
 - **Other screens** with a microphone, a speaker and PSRAM have not been tested.
+- **Speed dial** has been tested in software only. It still needs a call on a real screen.
 
 ## Languages
 

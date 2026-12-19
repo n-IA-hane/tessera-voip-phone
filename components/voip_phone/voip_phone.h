@@ -61,6 +61,7 @@ class VoipPhone : public Component, public tessera::Plugin {
   size_t contact_count() const;
   ContactView contact(size_t index) const;
   void dial(std::string_view stable_id, std::string_view account);
+  void speed_dial(std::string_view destination);
   CallView call_view() const;
   void show_call();
   void answer();

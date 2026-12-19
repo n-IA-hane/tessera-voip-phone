@@ -2,6 +2,7 @@
 #include <cassert>
 #include <deque>
 #include <functional>
+#include <memory>
 #include <memory_resource>
 
 #define USE_ESP32
@@ -27,6 +28,9 @@ struct VoipStack {
   const ContactEntry *extra{nullptr};  // Simulate a future provider exceeding the current directory limit.
   size_t counts{0};
   std::vector<std::pair<std::string, std::string>> calls;
+  std::vector<std::pair<std::string, std::string>> outgoing;
+  std::string registered_line;
+  bool calling{false};
   size_t get_contact_count() { ++counts; return book.size() + (extra != nullptr); }
   const ContactEntry *get_contact(size_t i) const { return i == book.size() ? extra : book.at(i); }
   std::string_view get_contact_account_view(const ContactEntry &entry) const { return entry.account_id; }
@@ -36,11 +40,16 @@ struct VoipStack {
   }
   BlfStatus get_contact_blf(std::string_view, std::string_view) const { return {}; }
   template<class F> void add_on_blf_state_callback(F) {}
-  bool is_registered(const char *) const { return true; }
+  void start_call_on_line(const std::string &target, const std::string &line, bool send_video, bool receive_video) {
+    assert(!send_video && !receive_video);
+    outgoing.emplace_back(target, line);
+    calling = true;
+  }
+  bool is_registered(const std::string &line) const { return line == registered_line; }
   bool is_ringing() const { return false; }
-  bool is_calling() const { return false; }
+  bool is_calling() const { return calling; }
   bool is_in_call() const { return false; }
-  bool is_active() const { return false; }
+  bool is_active() const { return calling; }
   bool is_auto_answer() const { return false; }
   bool is_do_not_disturb() const { return false; }
   void set_auto_answer(bool) {}
@@ -60,7 +69,7 @@ struct lv_obj_t {
   std::deque<lv_obj_t> children;
   std::string text;
   bool hidden{false}, clickable{true}, scrollable{false};
-  int scroll_y{0}, y{0}, height{0};
+  int scroll_y{0}, x{0}, y{0}, width{0}, height{0};
 };
 constexpr int LV_TEXT_ALIGN_CENTER = 0, LV_TEXT_ALIGN_RIGHT = 1, LV_RADIUS_CIRCLE = 2;
 constexpr int LV_DIR_VER = 1, LV_SCROLLBAR_MODE_ACTIVE = 2, LV_ANIM_OFF = 0;
@@ -79,9 +88,9 @@ void lv_obj_readjust_scroll(lv_obj_t *obj, int) {
   obj->scroll_y = std::min(obj->scroll_y, std::max(0, bottom - obj->height));
 }
 void lv_obj_remove_style_all(lv_obj_t *) {}
-void lv_obj_set_width(lv_obj_t *, int) {}
-void lv_obj_set_size(lv_obj_t *obj, int, int h) { obj->height = h; }
-void lv_obj_set_pos(lv_obj_t *obj, int, int y) { obj->y = y; }
+void lv_obj_set_width(lv_obj_t *obj, int w) { obj->width = w; }
+void lv_obj_set_size(lv_obj_t *obj, int w, int h) { obj->width = w; obj->height = h; }
+void lv_obj_set_pos(lv_obj_t *obj, int x, int y) { obj->x = x; obj->y = y; }
 void lv_obj_center(lv_obj_t *) {}
 void lv_obj_set_style_radius(lv_obj_t *, int, int) {}
 void lv_obj_set_style_text_align(lv_obj_t *, int, int) {}
@@ -102,7 +111,7 @@ enum class Motion { RIPPLE };
 namespace ui {
 int px(int n) { return n; }
 int mm(int n) { return n * 5; }
-int line_height(Font) { return 16; }
+int line_height(Font font) { return font == Font::ICON ? 32 : font == Font::TITLE ? 20 : 16; }
 bool large() { return false; }
 lv_obj_t *block(lv_obj_t *parent, theme::Role) {
   auto *obj = lv_obj_create(parent);
@@ -110,7 +119,11 @@ lv_obj_t *block(lv_obj_t *parent, theme::Role) {
   return obj;
 }
 void takes_taps(lv_obj_t *obj) { obj->clickable = true; }
-lv_obj_t *label(lv_obj_t *parent, Font, theme::Role role) { return block(parent, role); }
+lv_obj_t *label(lv_obj_t *parent, Font font, theme::Role role) {
+  auto *obj = block(parent, role);
+  obj->height = line_height(font);
+  return obj;
+}
 void set_text(lv_obj_t *obj, const std::string &text) { obj->text = text; }
 std::string icon(uint32_t n) { return std::to_string(n); }
 void set_fill(lv_obj_t *, Tone, theme::Role) {}
@@ -121,10 +134,16 @@ void still(lv_obj_t *) {}
 void marquee(lv_obj_t *) {}
 }  // namespace ui
 
-struct TileContext { lv_obj_t *parent; int width, height, tile; const char *name; };
+struct TileOptions {
+  const char *destination;
+  const TileOptions &operator[](std::string_view key) const { assert(key == "destination"); return *this; }
+  const char *operator|(const char *fallback) const { return destination ? destination : fallback; }
+};
+struct TileContext { lv_obj_t *parent; int width, height, tile; const char *name; TileOptions options{}; };
 struct CardContext { lv_obj_t *parent; int width, height; const char *entity = ""; int tile = -1; };
 struct PopupContext { lv_obj_t *parent; int width, key, corner; };
 struct Tile {
+  virtual ~Tile() = default;
   virtual void create(const TileContext &) = 0;
   virtual void on_tick(uint32_t) = 0;
   virtual void on_theme() = 0;
@@ -152,13 +171,17 @@ struct Plugin {
   virtual void on_interval(uint32_t) = 0;
   virtual void before_update() = 0;
   virtual bool settings(SettingsPage &) = 0;
-  template<class F> void add_tile(const char *, F) {}
+  std::function<Tile *()> make_speed_dial;
+  template<class F> void add_tile(std::string_view id, F make) {
+    if (id == "speed_dial") make_speed_dial = make;
+  }
   template<class F> void add_card(const char *, F) {}
   template<class F> void add_bar_item(const char *, F) {}
   const char *text(const char *key) const { return key; }
   const char *plugin_id() const { return "voip_phone"; }
 };
 int opened = 0;
+int popups = 0;
 std::function<void(int, const std::string &)> on_open;
 bool open_card(const char *, const char *id, const std::string &, int tile, const std::string &title = "") {
   assert(std::string_view(id) == "contacts");
@@ -168,7 +191,7 @@ bool open_card(const char *, const char *id, const std::string &, int tile, cons
 }
 void close_popup(Plugin *) {}
 bool popup_shown(Plugin *) { return false; }
-template<class F> void show_popup(Plugin *, F) {}
+template<class F> void show_popup(Plugin *, F) { ++popups; }
 void refresh() {}
 struct Sound {};
 struct SoundPlayer {
@@ -180,7 +203,7 @@ struct SoundPlayer {
 namespace audio {
 enum class Role { CALL };
 enum class Side { BOTH };
-template<class F> bool claim(Side, Role, int, F) { return false; }
+template<class F> bool claim(Side, Role, int, F) { return true; }
 void release(Side, Role, int) {}
 }
 }  // namespace tessera
@@ -200,7 +223,86 @@ ContactEntry entry(std::string name, ContactKind kind, std::string id, std::stri
   return e;
 }
 
+void test_speed_dial() {
+#ifdef USE_VOIP_HA_AUTO_REGISTER
+  const std::string line = "ha";
+#else
+  const std::string line = "pbx";
+#endif
+  VoipStack phone;
+  phone.registered_line = line;
+  VoipPhone plugin;
+  plugin.set_phone(&phone);
+  plugin.setup();
+  assert(plugin.make_speed_dial);
+
+  // The name and options live only during create(). A second tile must keep its own destination.
+  lv_obj_t living, study;
+  std::unique_ptr<tessera::Tile> first(plugin.make_speed_dial()), second(plugin.make_speed_dial());
+  char number[] = " 00202 ";
+  first->create({&living, 160, 90, 0, "Living Room", {number}});
+  number[1] = '9';
+  second->create({&study, 130, 26, 1, "", {"Study Phone"}});
+  assert(living.children[1].text == "Living Room" && living.children[2].text == "00202");
+  assert(study.children.back().text == "Study Phone");
+  // The app can supply the generic tile name even if the user left Name empty.
+  lv_obj_t compact;
+  SpeedDialTile unnamed(&plugin);
+  unnamed.create({&compact, 120, 26, 2, "Speed dial", {"203"}});
+  assert(compact.children.back().text == "Speed dial (203)");
+  first->on_tap();  // Works even with no directory.
+  assert(phone.outgoing.size() == 1 && phone.outgoing.back() == std::make_pair(std::string("00202"), line));
+  second->on_tap();  // The SIP state changed before Tessera's next tick.
+  assert(phone.outgoing.size() == 1);
+  plugin.on_interval(250);
+  first->on_tick(1);
+  assert(living.children.back().text == "st_busy" && tessera::popups == 1);
+  second->on_tap();  // Restore the existing call.
+  assert(tessera::popups == 2 && phone.outgoing.size() == 1);
+  phone.calling = false;
+  plugin.on_interval(500);
+
+  // No fallback to a different registered line, a selected contact, or the tile's name.
+  phone.registered_line = "external";
+  phone.book.replace_all({entry("Study Phone", ContactKind::SIP_ACCOUNT, "someone-else")});
+  first->on_tap();
+  first->on_tick(2);
+  assert(living.children.back().text == "offline" && phone.outgoing.size() == 1);
+  phone.registered_line = line;
+  first->on_theme();
+  assert(living.children.size() == 3 && living.children.back().text == "00202");
+  for (const char *invalid : {"", "  ", "202\r\nUnexpected", "202\x7f"}) {
+    lv_obj_t room;
+    SpeedDialTile unset(&plugin);
+    unset.create({&room, 120, 80, 2, "Living Room", {invalid}});
+    assert(room.children.back().text == "set_destination");
+    unset.on_tap();
+  }
+  assert(phone.outgoing.size() == 1);
+  second->on_tap();
+  assert(phone.outgoing.size() == 2 && phone.outgoing.back() == std::make_pair(std::string("Study Phone"), line));
+  assert(phone.calls.empty() && tessera::opened == 0);
+
+  // Short, narrow and tall tiles keep every label inside the drawing area without overlap.
+  for (int w : {32, 90, 320}) {
+    for (int h : {16, 20, 36, 40, 56, 76, 240}) {
+      lv_obj_t room;
+      SpeedDialTile tile(&plugin);
+      tile.create({&room, w, h, 0, "", {"202"}});
+      int bottom = 0, right = 0;
+      for (const auto &part : room.children) {
+        assert(part.width > 0 && part.x >= 0 && part.x + part.width <= w);
+        assert(part.height > 0 && part.y >= 0 && part.y + part.height <= h);
+        assert(part.y >= bottom || part.x >= right);
+        bottom = part.y + part.height;
+        right = part.x + part.width;
+      }
+    }
+  }
+}
+
 int main() {
+  test_speed_dial();
   VoipStack phone;
   VoipPhone plugin;
   plugin.set_phone(&phone);

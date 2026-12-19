@@ -49,6 +49,22 @@ class PackageTest(unittest.TestCase):
         self.assertEqual(it["app"]["tile_name"], "Contatti telefono")
         self.assertEqual(it["screen"]["answer"], "Rispondi")
 
+    def test_speed_dial_is_a_separate_tile_with_no_default_number(self):
+        manifest = yaml.safe_load((ROOT / "tessera-plugin.yaml").read_text())
+        tiles = {tile["id"]: tile for tile in manifest["tiles"]}
+        self.assertNotIn("options", tiles["contacts"])
+        speed_dial = tiles["speed_dial"]
+        self.assertEqual(speed_dial["sizes"]["min"], "1x1")
+        destination, = speed_dial["options"]
+        self.assertEqual(destination["id"], "destination")
+        self.assertEqual(destination["kind"], "text")  # Keep leading zeros.
+        self.assertEqual(destination.get("default", ""), "")
+        for language in ("en", "it"):
+            texts = json.loads((ROOT / f"translations/{language}.json").read_text())
+            for key in (speed_dial["name"], speed_dial["example"], destination["label"], destination["hint"]):
+                self.assertIn(key, texts["app"])
+            self.assertIn("set_destination", texts["screen"])
+
 
 class FirmwareSourceTest(unittest.TestCase):
     @unittest.skipUnless(os.getenv("VOIP_STACK_SOURCE"), "set VOIP_STACK_SOURCE to verify the pinned firmware")

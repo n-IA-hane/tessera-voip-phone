@@ -273,6 +273,86 @@ class ContactsTile : public tessera::Tile {
   int tile_{-1};
 };
 
+// The whole tile is one key. Only the destination is dialed, even if the tile is renamed or the directory changes.
+class SpeedDialTile : public tessera::Tile {
+ public:
+  explicit SpeedDialTile(VoipPhone *plugin) : plugin_(plugin) {}
+
+  void create(const tessera::TileContext &c) override {
+    const auto target = voip_stack::Phonebook::trim(c.options["destination"] | "");
+    if (voip_stack::sip_valid_username(target)) destination_.assign(target);
+    named_ = c.name != nullptr && *c.name != '\0' && target != c.name;
+
+    // Stack the handset and text when possible. A short tile puts them side by side.
+    const int gap = ui::px(4), small = ui::line_height(Font::ICON_SMALL), body = ui::line_height(Font::BODY);
+    const Font font = c.height >= ui::line_height(Font::TITLE) ? Font::TITLE : Font::BODY;
+    const int title_h = ui::line_height(font);
+    const bool stacked = c.height >= small + gap + title_h;
+    const bool detail = !destination_.empty() && c.height >= small + gap + title_h + body;
+    const int text_h = title_h + (detail ? body : 0);
+    const Font handset = c.height >= ui::line_height(Font::ICON) + gap + text_h ? Font::ICON : Font::ICON_SMALL;
+    const int icon_h = ui::line_height(handset);
+    const int top = std::max(0, (c.height - text_h - (stacked ? icon_h + gap : 0)) / 2);
+    const bool beside = !stacked && c.height >= small && c.width >= 2 * small + gap;
+    if (stacked || beside) {
+      icon_ = ui::label(c.parent, handset, theme::ACCENT);
+      lv_obj_set_width(icon_, stacked ? c.width : small);
+      lv_obj_set_style_text_align(icon_, LV_TEXT_ALIGN_CENTER, 0);
+      lv_obj_set_pos(icon_, 0, stacked ? top : (c.height - small) / 2);
+      ui::set_text(icon_, ui::icon(ICON_PHONE));
+    }
+
+    const int x = beside ? small + gap : 0;
+    const int y = top + (stacked ? icon_h + gap : 0);
+    title_ = ui::label(c.parent, font, theme::INK);
+    lv_obj_set_width(title_, c.width - x);
+    lv_obj_set_style_text_align(title_, LV_TEXT_ALIGN_CENTER, 0);
+    lv_obj_set_pos(title_, x, y);
+    ui::marquee(title_);
+    // Tessera can supply its generic tile name. Keep the actual destination visible even on a single line.
+    std::string title = named_ ? c.name : target;
+    if (destination_.empty()) title = plugin_->text("set_destination");
+    else if (named_ && !detail) title += " (" + target + ")";
+    ui::set_text(title_, title);
+    if (detail) {
+      detail_ = ui::label(c.parent, Font::BODY, theme::MUTED);
+      lv_obj_set_width(detail_, c.width);
+      lv_obj_set_style_text_align(detail_, LV_TEXT_ALIGN_CENTER, 0);
+      lv_obj_set_pos(detail_, 0, y + title_h);
+      ui::marquee(detail_);
+    }
+    draw_();
+  }
+  void on_tick(uint32_t) override { draw_(); }
+  void on_theme() override { draw_(); }
+  void on_tap() override {
+    if (plugin_->phase() != Phase::IDLE) {
+      plugin_->show_call();
+    } else {
+      plugin_->speed_dial(destination_);
+    }
+  }
+
+ private:
+  void draw_() {
+    const bool busy = plugin_->phase() != Phase::IDLE;
+    const bool ready = !destination_.empty() && plugin_->registered();
+    if (icon_ != nullptr) ui::set_tone(icon_, busy ? Tone::BUSY : Tone::NORMAL, ready ? theme::ACCENT : theme::MUTED);
+    ui::set_color(title_, ready ? theme::INK : theme::MUTED);
+    if (detail_ != nullptr) {
+      ui::set_color(detail_, theme::MUTED);
+      if (busy) ui::set_text(detail_, plugin_->text("st_busy"));
+      else if (!ready) ui::set_text(detail_, plugin_->text("offline"));
+      else ui::set_text(detail_, named_ ? destination_.c_str() : plugin_->text("call"));
+    }
+  }
+
+  VoipPhone *plugin_;
+  tessera::Text destination_;
+  lv_obj_t *icon_{nullptr}, *title_{nullptr}, *detail_{nullptr};
+  bool named_{false};
+};
+
 // The card: every contact, with the room of a whole card and a list that scrolls.
 class ContactsCard : public tessera::Card {
  public:
@@ -410,6 +490,7 @@ class CallPopup : public tessera::Popup {
 
 void VoipPhone::setup() {
   add_tile("contacts", [this]() { return new ContactsTile(this); });
+  add_tile("speed_dial", [this]() { return new SpeedDialTile(this); });
   add_card("contacts", [this]() { return new ContactsCard(this); });
   add_bar_item("line", [this]() {
     tessera::BarItem item;
@@ -636,6 +717,12 @@ void VoipPhone::dial(std::string_view stable_id, std::string_view account) {
       return;
     }
   }
+}
+
+void VoipPhone::speed_dial(std::string_view destination) {
+  // The SIP state can change between Tessera's interval ticks. Never switch lines or fall back to a selected contact.
+  if (destination.empty() || phase_ != Phase::IDLE || !registered() || phone_->is_active()) return;
+  phone_->start_call_on_line(text_of(destination), ACCOUNT, false, false);
 }
 
 CallView VoipPhone::call_view() const {

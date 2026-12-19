@@ -21,12 +21,15 @@ class ContactTest(unittest.TestCase):
                 header.parent.mkdir(parents=True, exist_ok=True)
                 header.touch()
             binary = Path(work) / "contacts"
-            subprocess.run(
-                [os.environ.get("CXX", "c++"), "-std=c++17", "-Wall", "-Wextra", "-Werror",
-                 "-I", work, source, "-o", binary],
-                check=True,
-            )
-            subprocess.run([binary], check=True, cwd=work)
+            for mode in ("ha", "pbx"):
+                with self.subTest(mode=mode):
+                    defines = ["-DUSE_VOIP_HA_AUTO_REGISTER"] if mode == "ha" else []
+                    subprocess.run(
+                        [os.environ.get("CXX", "c++"), "-std=c++17", "-Wall", "-Wextra", "-Werror",
+                         *defines, "-I", work, source, "-o", binary],
+                        check=True,
+                    )
+                    subprocess.run([binary], check=True, cwd=work)
 
 
 if __name__ == "__main__":

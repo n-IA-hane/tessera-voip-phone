@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026.12.2
+
+- Add a **Speed dial** tile to any page. Set its destination to a room's extension or SIP username and tap once to call. Thanks to [apaneiro for the idea](https://github.com/n-IA-hane/tessera-voip-phone/issues/1).
+- Existing **Phone contacts** tiles keep their layout and behavior.
+
 ## 2026.12.1
 
 - Choose **External SIP PBX** per screen to register an extension with the ESPHome **set_account** action. This option adds G.722 and keeps the external account separate from automatic VoIP Stack setup.
