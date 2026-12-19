@@ -225,10 +225,11 @@ A small tile shows only the first contacts and a **+N** button with the number o
 
 ## Tested screens
 
-- **Waveshare ESP32-P4 10.1-inch:** incoming audio calls were tried on the real screen.
-- **Guition JC4880P443 and CrowPanel 10.1-inch:** only the firmware generation was checked, no call was made.
-- **Other screens** with a microphone, a speaker and PSRAM have not been tested.
-- **Speed dial** has been tested in software only. It still needs a call on a real screen.
+The **Waveshare ESP32-P4-WIFI6-Touch-LCD-10.1 (chip v1.3)** placed and received calls with setup A. It also cancelled a ringing call and dialed again. A second tap on **Speed dial** during a call kept the same call open. Audio packets flowed both ways.
+
+The test triggered the tile's tap handler through a diagnostic control with the speaker muted. Finger taps, sound quality and Speed dial with setups B and C remain untested.
+
+The **Guition JC4880P443** and **CrowPanel 10.1-inch** passed firmware generation checks only. Other screens remain untested.
 
 ## Languages
 
