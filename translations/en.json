@@ -1,6 +1,7 @@
 {
   "_meta": { "name": "English" },
   "screen": {
+    "name": "VoIP Stack Phone",
     "ready": "Ready",
     "offline": "Not registered",
     "no_contacts": "No contacts yet",

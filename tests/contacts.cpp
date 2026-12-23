@@ -30,7 +30,7 @@ struct VoipStack {
   std::vector<std::pair<std::string, std::string>> calls;
   std::vector<std::pair<std::string, std::string>> outgoing;
   std::string registered_line;
-  bool calling{false};
+  bool calling{false}, auto_answer{false};
   size_t get_contact_count() { ++counts; return book.size() + (extra != nullptr); }
   const ContactEntry *get_contact(size_t i) const { return i == book.size() ? extra : book.at(i); }
   std::string_view get_contact_account_view(const ContactEntry &entry) const { return entry.account_id; }
@@ -50,9 +50,9 @@ struct VoipStack {
   bool is_calling() const { return calling; }
   bool is_in_call() const { return false; }
   bool is_active() const { return calling; }
-  bool is_auto_answer() const { return false; }
+  bool is_auto_answer() const { return auto_answer; }
   bool is_do_not_disturb() const { return false; }
-  void set_auto_answer(bool) {}
+  void set_auto_answer(bool enabled) { auto_answer = enabled; }
   void set_do_not_disturb(bool) {}
   void answer_call() {}
   void decline_call(const char * = nullptr) {}
@@ -164,8 +164,15 @@ struct Popup {
 };
 struct BarItem { bool shown; uint32_t icon; std::string text; Tone tone; };
 struct SettingsPage {
+  std::function<bool()> read_answer;
+  std::function<void(bool)> write_answer;
   template<class F> void info(const char *, F) {}
-  template<class F, class G> void toggle(const char *, F, G) {}
+  template<class F, class G> void toggle(const char *label, F read, G write) {
+    if (std::string_view(label) == "auto_answer") {
+      read_answer = read;
+      write_answer = write;
+    }
+  }
 };
 struct Plugin {
   virtual void on_interval(uint32_t) = 0;
@@ -221,6 +228,20 @@ ContactEntry entry(std::string name, ContactKind kind, std::string id, std::stri
   e.id = id;
   e.account_id = account;
   return e;
+}
+
+void test_answer_automatically() {
+  VoipStack phone;
+  VoipPhone plugin;
+  plugin.set_phone(&phone);
+  tessera::SettingsPage page;
+  assert(plugin.settings(page));
+  assert(page.read_answer && page.write_answer);
+  assert(!page.read_answer());
+  page.write_answer(true);
+  assert(phone.is_auto_answer() && page.read_answer());
+  page.write_answer(false);
+  assert(!phone.is_auto_answer() && !page.read_answer());
 }
 
 void test_speed_dial() {
@@ -302,6 +323,7 @@ void test_speed_dial() {
 }
 
 int main() {
+  test_answer_automatically();
   test_speed_dial();
   VoipStack phone;
   VoipPhone plugin;

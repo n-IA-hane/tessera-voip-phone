@@ -4,7 +4,7 @@ Turn a Tessera screen into a phone. Call a room with [one tap](#call-a-room-with
 
 ![Incoming audio call from Reception with Answer and Decline buttons, over the contact tiles](docs/screenshots/incoming-call.png)
 
-When someone calls, a popup appears over the current page with the caller's name. Tap **Answer** or **Decline**.
+When someone calls, a popup appears over the current page with the caller's name. Tap **Answer** or **Decline**. You can also [answer automatically](#answer-automatically) on the receiving screen.
 
 ![Four sizes of the Phone contacts tile on a Tessera screen](docs/screenshots/dashboard.png)
 
@@ -200,7 +200,6 @@ End any call first.
 - Tap a **Speed dial** tile to call its destination.
 - In **Phone contacts**, tap a name to call. Tap **+N** to open the full list and scroll through it. A tile too small to show names opens the same list.
 - **During a call:** a popup shows who you are talking to, the call controls and the elapsed time. The top bar shows the call on every page.
-- **Settings:** the phone settings show the state of the line and let you turn **Answer automatically** and **Do not disturb** on or off.
 
 What the messages mean:
 
@@ -210,6 +209,17 @@ What the messages mean:
 | **Not registered** | The phone has no connection to the PBX. | That the screen is online in ESPHome, then its account. |
 | **No contacts yet** | The phone is registered but its contact list is empty. | Setup A: that other phones exist in VoIP Stack. Setup C: [add contacts](#5-add-contacts). |
 | **Set destination** | The Speed dial tile needs a valid destination. | In **Layout**, enter an extension or SIP username in **Destination**. |
+
+## Answer automatically
+
+To call the living room and start talking without anyone tapping **Answer**, change the setting on the **living room screen**. This can open the room microphone for any caller who can reach a registered line on that screen. Enable it only where everyone in the room expects this.
+
+1. On the Tessera overview, hold the top bar for about a second and a half to open **Settings**.
+2. Select **Plugins > VoIP Stack Phone**. On version 2026.12.1, look for `voip_phone`.
+3. Check that **Phone line** shows **Ready** and **Do not disturb** is off. Turn on **Answer automatically**.
+4. Call the room's extension from another phone. To return to manual answering, turn the same switch off.
+
+The switch applies to incoming calls through the screen's registered PBX accounts. It leaves direct IP calls unchanged. With the standard plugin configuration, automatic answering is off after each reboot.
 
 ## Open the full directory
 

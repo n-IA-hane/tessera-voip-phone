@@ -44,6 +44,11 @@ class PackageTest(unittest.TestCase):
             self.assertEqual(en[section].keys(), it[section].keys())
             for lang in (en, it):
                 self.assertTrue(all(value.strip() for value in lang[section].values()))
+        # Tessera uses the plugin id for the settings page if screen.name is absent.
+        for lang in (en, it):
+            self.assertEqual(lang["screen"].get("name"), lang["app"]["name"])
+        self.assertEqual(en["screen"]["auto_answer"], "Answer automatically")
+        self.assertEqual(it["screen"]["auto_answer"], "Risposta automatica")
         self.assertEqual(en["app"]["tile_name"], "Phone contacts")
         self.assertEqual(en["screen"]["answer"], "Answer")
         self.assertEqual(it["app"]["tile_name"], "Contatti telefono")
