@@ -18,13 +18,29 @@ using tessera::Font;
 using tessera::Tone;
 namespace ui = tessera::ui;
 
+// Each one also has its line in plugin.yaml's font, which draws the lists.
 static constexpr uint32_t ICON_PHONE = 0xF03F2;    // phone
+static constexpr uint32_t ICON_DESK = 0xF01C3;     // deskphone: a SIP account
 static constexpr uint32_t ICON_SCREEN = 0xF061A;   // chip: another ESP phone
 static constexpr uint32_t ICON_BROWSER = 0xF0379;  // monitor: a phone in a browser
 static constexpr uint32_t ICON_PERSON = 0xF0004;   // account: an outside contact
 static constexpr uint32_t ICON_GROUP = 0xF0849;    // account-group
 static constexpr uint32_t ICON_AUTOMATION = 0xF06A9;  // robot
 static constexpr uint32_t ICON_SERVICE = 0xF0493;  // cog: a queue, paging, a conference
+static constexpr uint32_t ICON_PLAYER = 0xF04C3;   // speaker: a media player
+#ifdef USE_LDAP_DIRECTORY_BROWSE
+static constexpr uint32_t ICON_BOOK = 0xF05D2;      // card-account-details
+static constexpr uint32_t ICON_RETRY = 0xF0450;     // refresh
+static constexpr uint32_t ICON_PREVIOUS = 0xF004D;  // arrow-left
+static constexpr uint32_t ICON_NEXT = 0xF0054;      // arrow-right
+static constexpr uint32_t ICON_BACK = 0xF0141;      // chevron-left
+static constexpr uint32_t ICON_MORE = 0xF0142;      // chevron-right
+static constexpr uint32_t ICON_STAR = 0xF04CE;
+static constexpr uint32_t ICON_WORK = 0xF00D6;      // briefcase
+static constexpr uint32_t ICON_HOME = 0xF02DC;
+static constexpr uint32_t ICON_CELL = 0xF011C;  // cellphone
+static constexpr uint32_t ICON_FAX = 0xF0212;
+#endif
 static constexpr uint32_t RING_EVERY_MS = 3000;
 #ifdef USE_VOIP_HA_AUTO_REGISTER
 static constexpr const char *ACCOUNT = "ha";
@@ -33,6 +49,21 @@ static constexpr const char *ACCOUNT = "pbx";
 #endif
 
 static std::string text_of(std::string_view view) { return {view.data(), view.size()}; }
+
+static uint32_t icon_of(voip_stack::ContactKind kind) {
+  using voip_stack::ContactKind;
+  switch (kind) {
+    case ContactKind::ESP: return ICON_SCREEN;
+    case ContactKind::SIP_ACCOUNT: return ICON_DESK;
+    case ContactKind::BROWSER: return ICON_BROWSER;
+    case ContactKind::CONTACT: return ICON_PERSON;
+    case ContactKind::GROUP: return ICON_GROUP;
+    case ContactKind::AUTOMATION: return ICON_AUTOMATION;
+    case ContactKind::SERVICE: return ICON_SERVICE;
+    case ContactKind::MEDIA_PLAYER: return ICON_PLAYER;
+    default: return ICON_PHONE;
+  }
+}
 
 static void hide(lv_obj_t *part, bool hidden) {
   lv_obj_set_hidden(part, hidden);
@@ -66,12 +97,24 @@ struct Key {
   bool hit(const tessera::Point &at) const { return !lv_obj_is_hidden(block) && area.holds(at); }
 };
 
+// What a key of the list does.
+enum class Act : uint8_t { NONE, CALL, REST, BOOK, RETRY, PREVIOUS, NEXT, ENTRY, BACK, NUMBER };
+
+// One key's content. A phonebook row keeps the page it was drawn from in `account`.
+struct Row : ContactView {
+  Act act{Act::CALL};
+  uint8_t option{0};    // which of the contact's numbers
+  bool preferred{false};  // the number a tap on the contact calls: a star at the end of its key
+};
+
 // The contacts as keys, one line each: a dot that tells the state, the name, and the state in words where the key is
 // wide enough. Wide rooms take several columns. On a tile the list shows what fits and ends in a key that counts the
-// rest and opens the card; on the card it scrolls under the finger, as Tessera's own long lists do.
+// rest and opens the card; on the card it scrolls under the finger, as Tessera's own long lists do. The card also
+// leads to the PBX's whole phonebook, page by page, and to every number of a contact.
 class ContactList {
  public:
-  static constexpr int MOST = 64;  // what the PBX directory sends at most
+  static constexpr int MOST = 64;       // what the PBX directory sends at most
+  static constexpr int PAGE_KEYS = 34;  // a page of the phonebook (32) and its two keys to turn it
 
   ContactList(VoipPhone *plugin, bool scrolls) : plugin_(plugin), scrolls_(scrolls) {}
 
@@ -83,8 +126,17 @@ class ContactList {
     icon_w_ = ui::line_height(Font::ICON_SMALL);
     columns_ = std::clamp(width_ / std::max(1, ui::mm(46)), 1, 4);
     cell_w_ = (width_ - (columns_ - 1) * gap_) / columns_;
+    int least = 0;
+#ifdef USE_LDAP_DIRECTORY_BROWSE
+    // Keys are only made here, so a card that can show the phonebook makes room for a page now.
+    if (scrolls_ && plugin_->directory() != nullptr) {
+      least = PAGE_KEYS;
+      most_ = MOST + 1;  // the key of the phonebook
+      more_w_ = std::max(ui::mm(9), icon_w_);
+    }
+#endif
     // A wide key holds the state beside the name; a narrow one puts it under the name.
-    beside_ = cell_w_ >= ui::mm(44);
+    beside_ = cell_w_ >= ui::mm(more_w_ > 0 ? 54 : 44);
     const int name_h = ui::line_height(Font::BODY_LARGE), state_h = ui::line_height(Font::BODY);
     row_h_ = beside_ ? std::max(ui::mm(8), name_h + ui::px(12)) : std::max(ui::mm(9), name_h + state_h + ui::px(10));
     const int fit_rows = std::max(0, (height_ + gap_) / (row_h_ + gap_));
@@ -102,12 +154,11 @@ class ContactList {
       lv_obj_set_scrollbar_mode(box_, LV_SCROLLBAR_MODE_ACTIVE);
       room = box_;
     }
-    const int count = static_cast<int>(plugin_->contact_count());
-    const int cells = scrolls_ ? std::min(MOST, std::max(count + columns_, columns_ * fit_rows)) : columns_ * fit_rows;
+    const int count = count_();
+    const int cells =
+        scrolls_ ? std::min(most_, std::max({count + columns_, columns_ * fit_rows, least})) : columns_ * fit_rows;
     cells_.resize(std::max(0, cells));
     const int name_x = pad_ + icon_w_ + ui::px(8);
-    const int state_w = beside_ ? ui::mm(22) : std::max(1, cell_w_ - name_x - pad_);
-    const int name_w = std::max(1, cell_w_ - name_x - pad_ - (beside_ ? state_w + ui::px(8) : 0));
     const int name_y = beside_ ? (row_h_ - name_h) / 2 : (row_h_ - name_h - state_h) / 2;
     for (int i = 0; i < static_cast<int>(cells_.size()); ++i) {
       Cell &cell = cells_[i];
@@ -117,71 +168,93 @@ class ContactList {
       lv_obj_set_pos(cell.key, cell.area.x, cell.area.y);
       lv_obj_set_size(cell.key, cell.area.w, cell.area.h);
       cell.icon = ui::label(cell.key, Font::ICON_SMALL, theme::MUTED);
+      lv_obj_set_style_text_font(cell.icon, plugin_->icon_font(), 0);
       lv_obj_set_width(cell.icon, icon_w_);
       lv_obj_set_style_text_align(cell.icon, LV_TEXT_ALIGN_CENTER, 0);
       lv_obj_set_pos(cell.icon, pad_, (row_h_ - icon_w_) / 2);
       cell.name = ui::label(cell.key, Font::BODY_LARGE, theme::INK);
-      lv_obj_set_width(cell.name, name_w);
       lv_obj_set_pos(cell.name, name_x, name_y);
       cell.state = ui::label(cell.key, Font::BODY, theme::MUTED);
-      lv_obj_set_width(cell.state, state_w);
       if (beside_) {
         lv_obj_set_style_text_align(cell.state, LV_TEXT_ALIGN_RIGHT, 0);
-        lv_obj_set_pos(cell.state, cell_w_ - pad_ - state_w, (row_h_ - state_h) / 2);
       } else {
         lv_obj_set_pos(cell.state, name_x, name_y + name_h);
       }
+#ifdef USE_LDAP_DIRECTORY_BROWSE
+      if (more_w_ > 0) {
+        cell.more = ui::label(cell.key, Font::ICON_SMALL, theme::MUTED);
+        lv_obj_set_style_text_font(cell.more, plugin_->icon_font(), 0);
+        lv_obj_set_width(cell.more, more_w_);
+        lv_obj_set_style_text_align(cell.more, LV_TEXT_ALIGN_CENTER, 0);
+        lv_obj_set_pos(cell.more, cell_w_ - more_w_, (row_h_ - icon_w_) / 2);
+        hide(cell.more, true);
+      }
+#endif
+      lay_(cell, 0);
     }
     empty_ = ui::label(parent, Font::BODY_LARGE, theme::MUTED);
     lv_obj_set_width(empty_, width_);
     lv_obj_set_style_text_align(empty_, LV_TEXT_ALIGN_CENTER, 0);
     lv_obj_set_pos(empty_, 0, std::max(0, (height_ - ui::line_height(Font::BODY_LARGE)) / 2));
-    show(count);
+    show();
   }
 
   // Whether the room holds at least one key; a smaller tile shows the line alone and opens the card.
   bool fits() const { return !cells_.empty(); }
 
   // False only when a growing directory needs a new card. Tessera creates keys in open(), never in on_tick().
-  bool show() { return show(static_cast<int>(plugin_->contact_count())); }
+  bool show() { return show(count_()); }
   bool show(int count) {
     const int room = static_cast<int>(cells_.size());
-    if (scrolls_ && count > room && room < MOST) return false;
+    if (scrolls_ && count > room && room < most_) return false;
     // A tile that cannot show everyone gives its last key to the count of the rest.
     const bool counting = !scrolls_ && count > room && room > 0;
-    const int contacts = counting ? room - 1 : std::min(count, room);
+    const int rows = counting ? room - 1 : std::min(count, room);
     for (int i = 0; i < room; ++i) {
       Cell &cell = cells_[i];
       const bool rest = counting && i == room - 1;
-      const bool there = i < contacts || rest;
+      const bool there = i < rows || rest;
       hide(cell.key, !there);
-      cell.rest = rest;
-      if (i >= contacts) {
+      if (i >= rows) {
         cell.stable_id.clear();
         cell.account.clear();
+        cell.act = rest ? Act::REST : Act::NONE;
       }
       if (!there) continue;
       hide(cell.icon, rest);
       if (rest) {
-        ui::set_text(cell.name, "+" + std::to_string(count - contacts));
+        ui::set_text(cell.name, "+" + std::to_string(count - rows));
         ui::set_color(cell.name, theme::MUTED);
         ui::set_text(cell.state, "");
         continue;
       }
-      const ContactView view = plugin_->contact(static_cast<size_t>(i));
-      cell.stable_id.assign(view.stable_id);
-      cell.account.assign(view.account);
-      ui::set_text(cell.name, view.name);
-      ui::set_color(cell.name, view.away ? theme::MUTED : theme::INK);
-      ui::set_text(cell.state, view.state);
-      ui::set_tone(cell.state, view.tone, theme::MUTED);
-      ui::set_text(cell.icon, ui::icon(view.icon));
-      ui::set_tone(cell.icon, view.tone, theme::MUTED);
+      const Row row = row_(i);
+      cell.act = row.act;
+      cell.option = row.option;
+      cell.stable_id.assign(row.stable_id);
+      cell.account.assign(row.account);
+#ifdef USE_LDAP_DIRECTORY_BROWSE
+      const uint32_t mark = row.choices ? ICON_MORE : row.preferred ? ICON_STAR : 0;
+      if (cell.mark != mark) lay_(cell, mark);
+      cell.choices = row.choices;
+#endif
+      ui::set_text(cell.name, row.name);
+      ui::set_color(cell.name, row.away ? theme::MUTED : theme::INK);
+      ui::set_text(cell.state, row.state);
+      ui::set_tone(cell.state, row.tone, theme::MUTED);
+      ui::set_text(cell.icon, ui::icon(row.icon));
+      ui::set_tone(cell.icon, row.tone, theme::MUTED);
+      if (cell.more != nullptr) ui::set_color(cell.more, theme::MUTED);
     }
-    if (box_ != nullptr && contacts < shown_) lv_obj_readjust_scroll(box_, LV_ANIM_OFF);
-    shown_ = contacts;
+    if (box_ != nullptr && turned_) {
+      lv_obj_scroll_to_y(box_, 0, LV_ANIM_OFF);
+      turned_ = false;
+    } else if (box_ != nullptr && rows < shown_) {
+      lv_obj_readjust_scroll(box_, LV_ANIM_OFF);
+    }
+    shown_ = rows;
     hide(empty_, count > 0 || room == 0);
-    if (count == 0) ui::set_text(empty_, plugin_->text(plugin_->registered() ? "no_contacts" : "offline"));
+    if (count == 0) ui::set_text(empty_, plugin_->text(nothing_()));
     return true;
   }
 
@@ -190,33 +263,275 @@ class ContactList {
     show();
   }
 
-  // A tap in the room: a contact's key calls it. True when the tap asked for the whole list (the key of the rest).
+  // A tap in the room: a contact's key calls it. True when the tap asked for the card: the key of the rest, or the
+  // phonebook's on a tile.
   bool tap(tessera::Point at) {
     if (box_ != nullptr) at.y += lv_obj_get_scroll_y(box_);
     for (const Cell &cell : cells_) {
       if (lv_obj_is_hidden(cell.key) || !cell.area.holds(at)) continue;
-      if (cell.rest) return true;
-      plugin_->dial(cell.stable_id, cell.account);
+      if (cell.act == Act::REST) return true;
+#ifdef USE_LDAP_DIRECTORY_BROWSE
+      if (cell.act == Act::BOOK && !scrolls_) {
+        book_asked_ = true;
+        return true;
+      }
+#endif
+      const bool more = cell.choices && at.x >= cell.area.x + cell.area.w - more_w_;
+      if (cell.act == Act::CALL && !more) {
+        plugin_->dial(cell.stable_id, cell.account);
+        return false;
+      }
+#ifdef USE_LDAP_DIRECTORY_BROWSE
+      browse_(cell, more);
+      show();
+#endif
       return false;
     }
     return false;
   }
 
+#ifdef USE_LDAP_DIRECTORY_BROWSE
+  // One step back: from a contact's numbers to its page, from the phonebook to the contacts. False when at the start.
+  bool back() {
+    auto *book = plugin_->directory();
+    if (!scrolls_ || book == nullptr || !book->browsing()) return false;
+    if (!picked_.empty() && !book->quick_choices_open()) {
+      picked_.clear();
+    } else {
+      book->browse_close();
+    }
+    show();
+    return true;
+  }
+  // The card is on the glass: go on to the phonebook if its key opened it.
+  void opened() {
+    if (book_asked_) plugin_->directory()->browse_open();
+    book_asked_ = false;
+  }
+  void close() {
+    if (scrolls_ && plugin_->directory() != nullptr) plugin_->directory()->browse_close();
+  }
+#endif
+
  private:
   struct Cell {
-    lv_obj_t *key{nullptr}, *icon{nullptr}, *name{nullptr}, *state{nullptr};
+    lv_obj_t *key{nullptr}, *icon{nullptr}, *name{nullptr}, *state{nullptr}, *more{nullptr};
     Area area;
     tessera::Text stable_id, account;
-    bool rest{false};
+    Act act{Act::NONE};
+    uint8_t option{0};
+    bool choices{false};
+    uint32_t mark{0};
   };
+
+  // The words of a key, and the icon at its end: the arrow to the contact's other numbers, the star or none.
+  void lay_(Cell &cell, uint32_t mark) {
+    cell.mark = mark;
+    const int name_x = pad_ + icon_w_ + ui::px(8);
+    const int right = mark != 0 ? more_w_ : pad_;
+    const int state_w = beside_ ? ui::mm(22) : std::max(1, cell_w_ - name_x - right);
+    lv_obj_set_width(cell.name, std::max(1, cell_w_ - name_x - right - (beside_ ? state_w + ui::px(8) : 0)));
+    lv_obj_set_width(cell.state, state_w);
+    if (beside_) lv_obj_set_pos(cell.state, cell_w_ - right - state_w, (row_h_ - ui::line_height(Font::BODY)) / 2);
+#ifdef USE_LDAP_DIRECTORY_BROWSE
+    if (cell.more == nullptr) return;
+    hide(cell.more, mark == 0);
+    if (mark != 0) ui::set_text(cell.more, ui::icon(mark));
+#endif
+  }
+
+#ifndef USE_LDAP_DIRECTORY_BROWSE
+  int count_() { return static_cast<int>(plugin_->contact_count()); }
+  Row row_(int i) const { return {plugin_->contact(static_cast<size_t>(i))}; }
+  const char *nothing_() const { return plugin_->registered() ? "no_contacts" : "offline"; }
+#else
+  // How many keys there are now, and what they show: the contacts, a page of the phonebook or a contact's numbers.
+  int count_() {
+    const auto *book = scrolls_ ? plugin_->directory() : nullptr;
+    const bool browsing = book != nullptr && book->browsing();
+    const std::string_view scope = browsing ? book->browse_scope() : std::string_view{};
+    if (scope != std::string_view(scope_)) {
+      scope_.assign(scope);
+      picked_.clear();
+      turned_ = true;
+    }
+    if (picked_ != drawn_) {
+      drawn_ = picked_;
+      turned_ = true;
+    }
+    if (!browsing) {
+      const int contacts = static_cast<int>(plugin_->contact_count());
+      const auto *source = plugin_->directory();
+      // First on the card. A tile offers it after the contacts, and only where a key is free.
+      book_key_ = source != nullptr && source->browse_available() &&
+                  (scrolls_ || contacts < static_cast<int>(cells_.size()));
+      last_ = contacts;
+      return contacts + book_key_;
+    }
+    if (book->browse_busy()) return 0;
+    if (book->browse_error()) return 1;
+    person_ = person_row_(*book);
+    if (person_ != SIZE_MAX) return 1 + static_cast<int>(book->choice_count(person_));
+    return static_cast<int>(book->browse_count()) + book->browse_has_previous() + book->browse_has_next();
+  }
+
+  // Whose numbers are open, as a row of the page. SIZE_MAX while the page itself shows.
+  size_t person_row_(const ldap_directory::LdapDirectory &book) const {
+    if (book.quick_choices_open()) return 0;
+    if (picked_.empty()) return SIZE_MAX;
+    for (size_t i = 0; i < book.browse_count(); ++i) {
+      const auto *entry = book.browse_contact(i);
+      if (entry != nullptr && entry->stable_id() == std::string_view(picked_)) return i;
+    }
+    return SIZE_MAX;
+  }
+
+  Row key_(Act act, const char *text, uint32_t icon) const {
+    Row row;
+    row.act = act;
+    row.name = plugin_->text(text);
+    row.icon = icon;
+    row.tone = Tone::ACCENT;
+    return row;
+  }
+
+  Row row_(int i) const {
+    const auto *book = scrolls_ ? plugin_->directory() : nullptr;
+    if (book == nullptr || !book->browsing()) {
+      if (book_key_ && i == (scrolls_ ? 0 : last_)) return key_(Act::BOOK, "phonebook", ICON_BOOK);
+      Row row{plugin_->contact(static_cast<size_t>(i - (scrolls_ && book_key_)))};
+      row.choices = row.choices && scrolls_ && book_key_;
+      return row;
+    }
+    if (book->browse_error()) return key_(Act::RETRY, "try_again", ICON_RETRY);
+    if (person_ != SIZE_MAX) return number_(*book, i);
+    if (book->browse_has_previous() && i-- == 0) return key_(Act::PREVIOUS, "previous_page", ICON_PREVIOUS);
+    if (i >= static_cast<int>(book->browse_count())) return key_(Act::NEXT, "next_page", ICON_NEXT);
+    return entry_(*book, static_cast<size_t>(i));
+  }
+
+  Row entry_(const ldap_directory::LdapDirectory &book, size_t i) const {
+    Row row;
+    const auto *entry = book.browse_contact(i);
+    if (entry == nullptr) {
+      row.act = Act::NONE;
+      return row;
+    }
+    row.act = Act::ENTRY;
+    row.stable_id = entry->stable_id();
+    row.account = book.browse_scope();
+    row.name = roomy::plain(entry->name);
+    row.icon = icon_of(entry->kind);
+    row.choices = book.choice_count(i) > 1;
+    const size_t preferred = row.choices ? book.preferred_choice(i) : SIZE_MAX;
+    if (preferred != SIZE_MAX) {
+      const auto number = book.choice(i, preferred);
+      row.state = text_of(number.account && !number.label.empty() ? number.label : number.user);
+    } else {
+      row.state = row.choices ? plugin_->text("choose_number") : roomy::plain(entry->number);
+    }
+    return row;
+  }
+
+  Row number_(const ldap_directory::LdapDirectory &book, int i) const {
+    Row row;
+    const auto *entry = book.browse_contact(person_);
+    if (entry == nullptr) {
+      row.act = Act::NONE;
+      return row;
+    }
+    row.stable_id = entry->stable_id();
+    row.account = book.browse_scope();
+    if (i == 0) {
+      row.act = Act::BACK;
+      row.name = roomy::plain(entry->name);
+      row.state = plugin_->text("choose_number");
+      row.icon = ICON_BACK;
+      return row;
+    }
+    row.act = Act::NUMBER;
+    row.option = static_cast<uint8_t>(i - 1);
+    const auto number = book.choice(person_, row.option);
+    row.name = text_of(number.user);
+    if (number.account && !number.label.empty()) row.name += " (" + text_of(number.label) + ")";
+    const char *kind = "number_other";
+    row.icon = ICON_PHONE;
+    if (number.account || number.original) {
+      kind = "number_sip";
+      row.icon = ICON_DESK;
+    } else if (number.label == "cell") {
+      kind = "number_cell";
+      row.icon = ICON_CELL;
+    } else if (number.label == "work") {
+      kind = "number_work";
+      row.icon = ICON_WORK;
+    } else if (number.label == "home") {
+      kind = "number_home";
+      row.icon = ICON_HOME;
+    } else if (number.label == "fax") {
+      kind = "number_fax";
+      row.icon = ICON_FAX;
+    }
+    row.state = plugin_->text(kind);
+    row.preferred = book.preferred_choice(person_) == row.option;
+    return row;
+  }
+
+  // A key that reads the phonebook. The directory checks the page the key was drawn from before it calls.
+  void browse_(const Cell &cell, bool more) {
+    auto *book = plugin_->directory();
+    if (book == nullptr) return;
+    const std::string_view id(cell.stable_id), scope(cell.account);
+    switch (cell.act) {
+      case Act::CALL: book->open_quick_choices(id, scope); break;
+      case Act::BOOK:
+      case Act::RETRY: book->browse_open(); break;
+      case Act::PREVIOUS: book->browse_previous(); break;
+      case Act::NEXT: book->browse_next(); break;
+      case Act::BACK: back(); break;
+      case Act::NUMBER: book->browse_call(id, scope, cell.option); break;
+      case Act::ENTRY: {
+        if (!cell.choices) {
+          book->browse_call(id, scope);
+          break;
+        }
+        if (scope != book->browse_scope()) break;
+        size_t preferred = SIZE_MAX;
+        for (size_t i = 0; !more && i < book->browse_count(); ++i) {
+          const auto *entry = book->browse_contact(i);
+          if (entry != nullptr && entry->stable_id() == id) preferred = book->preferred_choice(i);
+        }
+        if (preferred != SIZE_MAX) {
+          book->browse_call(id, scope, preferred);
+        } else {
+          picked_.assign(id);
+        }
+        break;
+      }
+      default: break;
+    }
+  }
+
+  const char *nothing_() const {
+    const auto *book = scrolls_ ? plugin_->directory() : nullptr;
+    if (book != nullptr && book->browsing()) return book->browse_busy() ? "loading" : "no_entries";
+    return plugin_->registered() ? "no_contacts" : "offline";
+  }
+
+  tessera::Text scope_, picked_, drawn_;  // the page and the contact whose numbers are open, and what is drawn of them
+  size_t person_{SIZE_MAX};
+  int last_{0};  // how many contacts there are
+  bool book_key_{false}, book_asked_{false};
+#endif
 
   VoipPhone *plugin_;
   bool scrolls_;
   tessera::List<Cell> cells_;
-  int shown_{0};
+  int shown_{0}, most_{MOST};
   lv_obj_t *box_{nullptr}, *empty_{nullptr};
-  int width_{0}, height_{0}, gap_{0}, pad_{0}, icon_w_{0}, row_h_{0}, columns_{1}, cell_w_{0};
+  int width_{0}, height_{0}, gap_{0}, pad_{0}, icon_w_{0}, more_w_{0}, row_h_{0}, columns_{1}, cell_w_{0};
   bool beside_{false};
+  bool turned_{false};  // another page: start at its top
 };
 
 // The tile: the contacts when it has room for a key, else the phone and its line. During a call a tap shows the call.
@@ -254,6 +569,9 @@ class ContactsTile : public tessera::Tile {
     } else if (!list_.fits() || list_.tap(tessera::tap_point())) {
       tessera::open_card(plugin_->plugin_id(), "contacts", "", tile_,
                          title_.empty() ? plugin_->text("contacts") : roomy::plain(title_));
+#ifdef USE_LDAP_DIRECTORY_BROWSE
+      list_.opened();
+#endif
     }
   }
 
@@ -357,6 +675,10 @@ class SpeedDialTile : public tessera::Tile {
 class ContactsCard : public tessera::Card {
  public:
   explicit ContactsCard(VoipPhone *plugin) : plugin_(plugin), list_(plugin, true) {}
+#ifdef USE_LDAP_DIRECTORY_BROWSE
+  ~ContactsCard() override { list_.close(); }
+  bool on_back() override { return list_.back(); }
+#endif
   void open(const tessera::CardContext &c) override {
     tile_ = c.tile;
     list_.make(c.parent, c.width, c.height);
@@ -520,6 +842,15 @@ Phase VoipPhone::read_phase_() const {
 void VoipPhone::on_interval(uint32_t now_ms) {
   const Phase next = read_phase_();
   if (next != phase_) changed_(next, now_ms);
+#ifdef USE_LDAP_DIRECTORY_BROWSE
+  // A page of the phonebook came or went: draw it now instead of at the next second.
+  if (directory_ != nullptr &&
+      (directory_->browse_busy() != browse_busy_ || directory_->browse_scope() != std::string_view(browse_scope_))) {
+    browse_busy_ = directory_->browse_busy();
+    browse_scope_.assign(directory_->browse_scope());
+    tessera::refresh();
+  }
+#endif
   if (phase_ == Phase::INCOMING && audio_held_ && !phone_->is_auto_answer() && now_ms - last_ring_ms_ >= RING_EVERY_MS) {
     last_ring_ms_ = now_ms;
     player_.play(ring_);
@@ -625,10 +956,21 @@ static int group_of(voip_stack::ContactKind kind) {
     case ContactKind::GROUP:
     case ContactKind::SERVICE:
     case ContactKind::AUTOMATION:
+    case ContactKind::MEDIA_PLAYER:
       return 1;
     default:
       return 2;
   }
+}
+
+// Favorites with a position chosen in Home Assistant come first, in that order and across kinds.
+static bool placed(const voip_stack::ContactEntry &entry) {
+#ifdef USE_LDAP_DIRECTORY_QUICK_DIAL
+  return entry.quick_dial_position != 0;
+#else
+  (void) entry;
+  return false;
+#endif
 }
 
 // The contacts in the order the lists show them; the directory's own order is kept inside each group.
@@ -637,10 +979,19 @@ size_t VoipPhone::contact_count() const {
   if (phone_ == nullptr) return 0;
   const size_t count = phone_->get_contact_count();
   order_.reserve(count);
+#ifdef USE_LDAP_DIRECTORY_QUICK_DIAL
+  for (size_t i = 0; i < count; ++i) {
+    const voip_stack::ContactEntry *entry = phone_->get_contact(i);
+    if (entry != nullptr && placed(*entry)) order_.push_back(static_cast<uint16_t>(i));
+  }
+  std::stable_sort(order_.begin(), order_.end(), [this](uint16_t a, uint16_t b) {
+    return phone_->get_contact(a)->quick_dial_position < phone_->get_contact(b)->quick_dial_position;
+  });
+#endif
   for (int group = 0; group < 3; ++group) {
     for (size_t i = 0; i < count; ++i) {
       const voip_stack::ContactEntry *entry = phone_->get_contact(i);
-      if (entry != nullptr && group_of(entry->kind) == group) order_.push_back(static_cast<uint16_t>(i));
+      if (entry != nullptr && !placed(*entry) && group_of(entry->kind) == group) order_.push_back(static_cast<uint16_t>(i));
     }
   }
   return order_.size();
@@ -658,16 +1009,10 @@ ContactView VoipPhone::contact(size_t index) const {
   view.stable_id = entry->stable_id();
   view.account = phone_->get_contact_account_view(*entry);
   view.name = text_of({entry->name.data(), entry->name.size()});
-  using voip_stack::ContactKind;
-  switch (entry->kind) {
-    case ContactKind::ESP: view.icon = ICON_SCREEN; break;
-    case ContactKind::BROWSER: view.icon = ICON_BROWSER; break;
-    case ContactKind::CONTACT: view.icon = ICON_PERSON; break;
-    case ContactKind::GROUP: view.icon = ICON_GROUP; break;
-    case ContactKind::AUTOMATION: view.icon = ICON_AUTOMATION; break;
-    case ContactKind::SERVICE: view.icon = ICON_SERVICE; break;
-    default: view.icon = ICON_PHONE; break;
-  }
+  view.icon = icon_of(entry->kind);
+#ifdef USE_LDAP_DIRECTORY_BROWSE
+  view.choices = entry->provider == directory_ && !entry->dial_choices.empty();
+#endif
 #ifdef USE_ESPHOME_VOIP_BLF
   using voip_stack::BlfState;
   const voip_stack::BlfStatus status = phone_->get_contact_blf(view.stable_id, view.account);

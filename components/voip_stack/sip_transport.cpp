@@ -1,3 +1,8 @@
+// From https://github.com/n-IA-hane/esphome-voip-stack
+// If my work has helped you, please consider a donation.
+// Your support helps me maintain this project and build new ones.
+// https://github.com/sponsors/n-IA-hane
+
 #include "sip_transport_internal.h"
 
 #if defined(USE_ESP32) && defined(USE_ESPHOME_VOIP_SIP_TRANSPORT)
@@ -102,6 +107,22 @@ SipTransportSnapshot SipTransport::snapshot() const {
       static_cast<SipEvent>(this->last_sip_event_.load(std::memory_order_acquire)));
   return out;
 }
+
+#ifdef USE_ESPHOME_VOIP_CONTACT_PHOTO
+bool SipTransport::get_dialog_peer(const std::string &call_id, std::string &uri, std::string &account) const {
+  LockGuard lock(this->dialog_mutex_);
+  // A committed REFER keeps the application Call-ID across the new wire dialog.
+  const auto &active = !this->logical_call_id_.empty() && this->logical_wire_id_ == this->call_id_
+                           ? this->logical_call_id_ : this->call_id_;
+  if (call_id.empty() || this->call_id_.empty() || call_id != active) return false;
+  uri = strip_angle_uri(this->remote_uri_);
+  account = "direct";
+#ifdef USE_ESPHOME_VOIP_REGISTRATION
+  if (this->active_account_ >= 0) account = this->registration_.account(this->active_account_).config.id;
+#endif
+  return !uri.empty() && !account.empty();
+}
+#endif
 
 bool SipTransport::parse_remote_(const std::string &host) {
   if (host.empty()) {

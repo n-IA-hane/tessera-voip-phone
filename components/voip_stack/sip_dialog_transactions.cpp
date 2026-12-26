@@ -1,3 +1,8 @@
+// From https://github.com/n-IA-hane/esphome-voip-stack
+// If my work has helped you, please consider a donation.
+// Your support helps me maintain this project and build new ones.
+// https://github.com/sponsors/n-IA-hane
+
 #include "sip_transport_internal.h"
 
 #if defined(USE_ESP32) && defined(USE_ESPHOME_VOIP_SIP_TRANSPORT)
@@ -58,6 +63,9 @@ void SipTransport::reset_dialog_media_locked_() {
 #endif
   if (!this->refer_context_active_) {
     this->request_audio_path_stop_locked_();
+#ifdef USE_ESPHOME_VOIP_EARLY_MEDIA
+    reset_string(this->early_audio_tag_);
+#endif
 #ifdef USE_ESPHOME_VOIP_STACK_OPUS
     // This dialog has relinquished its media; retained REFER media keeps its constraints.
     this->set_opus_tx_constraints_({});

@@ -1,3 +1,8 @@
+// From https://github.com/n-IA-hane/esphome-voip-stack
+// If my work has helped you, please consider a donation.
+// Your support helps me maintain this project and build new ones.
+// https://github.com/sponsors/n-IA-hane
+
 #include "sip_registration.h"
 #ifdef USE_ESPHOME_VOIP_REGISTRATION
 
@@ -123,7 +128,7 @@ std::string observed_contact(const SipRegistration::Account& a) {
                 static_cast<unsigned>((a.observed_ip >> 8) & 255),
                 static_cast<unsigned>(a.observed_ip & 255),
                 static_cast<unsigned>(a.observed_port));
-  return "sip:esphome-" + a.config.id + "@" + address + ";transport=udp";
+  return "sip:esphome-" + sip_uri_user_encode(a.config.id) + "@" + address + ";transport=udp";
 }
 bool observe_mapping(SipRegistration::Account& a, std::string_view message) {
   const auto via = header_view(message, "Via");
@@ -293,9 +298,15 @@ std::string SipAccountConfig::address_of_record() const {
 
 bool SipAccountConfig::valid() const {
   const bool valid_user = sip_valid_username(this->username);
-  for (unsigned char c : this->id)
-    if (!std::isalnum(c) && c != '_' && c != '-' && c != '.') return false;
-  return this->id != "direct" && token_safe(this->id, 32) && token_safe(this->registrar, 253) &&
+  if (this->id.empty() || this->id.size() > 32 || this->id == "direct") return false;
+#ifdef USE_VOIP_HA_AUTO_REGISTER
+  if (!is_managed_account_id(this->id))
+#endif
+  {
+    for (unsigned char c : this->id)
+      if (!std::isalnum(c) && c != '_' && c != '-' && c != '.') return false;
+  }
+  return token_safe(this->registrar, 253) &&
          token_safe(this->domain, 253) && valid_user && safe(this->password, 128, true) &&
          safe(this->auth_username, 64, true) && token_safe(this->proxy, 253, true) && this->port != 0 &&
          this->proxy_port != 0 && this->expires >= 30 && this->expires <= 86400;
@@ -513,10 +524,17 @@ bool SipRegistration::begin_(size_t i, uint32_t now) {
   }
   const std::string local_ip = this->hooks_.local_ip(this->hooks_.context, a.target_ip);
   if (local_ip.empty() || local_ip == "0.0.0.0") {
+    // Restored lines can start before the interface has IPv4. Recheck the
+    // local address on the worker's timer without consuming a SIP retry.
+    if (a.desired && a.cseq == 0 && a.failures == 0) {
+      a.next_ms = now + 1000;
+      a.scheduled = true;
+      return false;
+    }
     this->retry_(i, 503, now);
     return false;
   }
-  const std::string contact = "sip:esphome-" + c.id + "@" + local_ip + ":" + std::to_string(this->hooks_.local_port) +
+  const std::string contact = "sip:esphome-" + sip_uri_user_encode(c.id) + "@" + local_ip + ":" + std::to_string(this->hooks_.local_port) +
               ";transport=" + (c.tcp ? "tcp" : "udp");
   if (c.tcp || a.contact.empty()) a.contact = contact;
   else if (a.desired && a.observed_ip == 0 && a.retiring_contact.empty() && a.contact != contact) {
@@ -541,7 +559,11 @@ bool SipRegistration::begin_(size_t i, uint32_t now) {
       "Max-Forwards: 70\r\nFrom: <" + aor + ">;tag=" + a.tag + "\r\nTo: <" + aor + ">\r\n" +
       "Call-ID: " + a.call_id + "\r\nCSeq: " + std::to_string(a.cseq) + " REGISTER\r\n" + "Contact: <" +
       request_contact + ">;expires=" + std::to_string(a.requested_expires) + "\r\n" +
-      "Expires: " + std::to_string(a.requested_expires) + "\r\nUser-Agent: ESPHome-VoIP-Stack\r\n";
+      "Expires: " + std::to_string(a.requested_expires) + "\r\nUser-Agent: ESPHome-VoIP-Stack"
+#ifdef USE_ESPHOME_VOIP_CALLER_IMAGES
+      " Call-Info-Icon/1"
+#endif
+      "\r\n";
   for (auto* digest : {&a.digest, &a.proxy_digest}) {
     if (digest->empty()) continue;
     const std::string authorization =
@@ -617,7 +639,13 @@ void SipRegistration::tick(uint32_t now) {
     if (!a.occupied) continue;
     if (a.bound && reached(now, a.binding_expires_ms)) {
       a.bound = false;
-      if (a.desired && a.pending) this->state_(i, RegistrationState::REGISTERING, 0);
+      if (a.desired && a.pending) {
+        this->state_(i, RegistrationState::REGISTERING, 0);
+      } else if (a.desired && a.state == RegistrationState::RETRY && this->hooks_.notify != nullptr) {
+        // A failed refresh can leave the line usable until this instant.
+        // Report the loss of its binding while retaining the last SIP status.
+        this->hooks_.notify(this->hooks_.context, a.config.id, a.state, a.last_status);
+      }
     }
     if (a.pending && a.request_kind == RequestKind::KEEPALIVE &&
         (!a.bound || !a.desired || reached(now, a.registration_next_ms))) {
@@ -909,6 +937,10 @@ int SipRegistration::match_incoming(const std::string& user, uint32_t ip, bool t
     }
   }
   if (names_a_line) return named_usable == 1 ? named : -1;
+#ifdef USE_VOIP_HA_AUTO_REGISTER
+  // A stale Contact for a removed managed line is not a generic PBX alias.
+  if (user.compare(0, 8, "esphome-") == 0 && is_managed_account_id(std::string_view(user).substr(8))) return -1;
+#endif
   return any_usable == 1 ? any : -1;
 }
 }  // namespace esphome::voip_stack

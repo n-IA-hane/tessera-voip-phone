@@ -4,14 +4,20 @@
 #include <functional>
 #include <memory>
 #include <memory_resource>
+#include <tuple>
 
 #define USE_ESP32
 #define USE_ESPHOME_VOIP_CONTACT_METADATA
 #define USE_ESPHOME_VOIP_DIRECTORY
 #define USE_ESPHOME_VOIP_BLF
+#ifdef USE_VOIP_HA_AUTO_REGISTER  // What ldap_directory defines when Home Assistant manages it.
+#define USE_LDAP_DIRECTORY_QUICK_DIAL
+#define USE_LDAP_DIRECTORY_BROWSE
+#endif
 #include "../components/voip_stack/phonebook.h"
 #include "../components/voip_stack/sip_blf.h"
 
+struct lv_font_t {};
 namespace esphome {
 struct Component {
   virtual void setup() = 0;
@@ -20,6 +26,7 @@ struct Component {
 };
 namespace setup_priority { constexpr float DATA = 0; }
 namespace speaker { struct Speaker {}; }
+namespace font { struct Font { lv_font_t face; const lv_font_t *get_lv_font() const { return &face; } }; }
 uint32_t millis() { return 0; }
 
 namespace voip_stack {
@@ -64,10 +71,65 @@ struct VoipStack {
 }  // namespace voip_stack
 }  // namespace esphome
 
+namespace esphome::ldap_directory {
+// The states the real directory goes through, without its worker and network.
+struct LdapDirectory {
+#ifdef USE_LDAP_DIRECTORY_BROWSE
+  struct Choice { std::string_view user, label; bool account, original; };
+  struct Person { voip_stack::ContactEntry entry; std::vector<Choice> choices; size_t preferred{SIZE_MAX}; };
+  using Call = std::tuple<std::string, std::string, size_t>;
+  bool available{true}, open{false}, busy{false}, error{false}, before{false}, after{false};
+  std::string quick, scope;
+  std::vector<Person> page;
+  Person favorite;
+  std::vector<Call> calls;
+  int serial{0}, turns{0};
+
+  bool browse_available() const { return available; }
+  bool browsing() const { return open; }
+  bool browse_busy() const { return busy; }
+  bool browse_error() const { return error; }
+  bool quick_choices_open() const { return !quick.empty(); }
+  std::string_view browse_scope() const { return scope; }
+  bool browse_has_previous() const { return before && !busy; }
+  bool browse_has_next() const { return after && !busy; }
+  size_t browse_count() const { return !quick.empty() ? 1 : busy || error ? 0 : page.size(); }
+  const Person &person(size_t i) const { return quick.empty() ? page.at(i) : favorite; }
+  const voip_stack::ContactEntry *browse_contact(size_t i) const {
+    return i < browse_count() ? &person(i).entry : nullptr;
+  }
+  size_t choice_count(size_t i) const { return person(i).choices.size(); }
+  Choice choice(size_t i, size_t n) const { return person(i).choices.at(n); }
+  size_t preferred_choice(size_t i) const { return person(i).preferred; }
+  void open_quick_choices(std::string_view id, std::string_view line) {
+    assert(!open && line == "ha" && id == favorite.entry.stable_id());
+    quick = id;
+    open = true;
+    scope = "quick:" + std::to_string(++serial);
+  }
+  void load() { open = busy = true; error = false; scope = "ldap:" + std::to_string(++serial); }
+  void browse_open() { load(); }
+  void browse_previous() { --turns; load(); }
+  void browse_next() { ++turns; load(); }
+  void browse_close() {
+    open = busy = error = before = after = false;
+    quick.clear();
+    scope.clear();
+  }
+  void browse_call(std::string_view id, std::string_view from, size_t option = SIZE_MAX) {
+    if (from != scope) return;
+    calls.emplace_back(id, from, option);
+    browse_close();
+  }
+#endif
+};
+}  // namespace esphome::ldap_directory
+
 // Keep only the LVGL attributes observed by the tests.
 struct lv_obj_t {
   std::deque<lv_obj_t> children;
   std::string text;
+  const lv_font_t *font{nullptr};
   bool hidden{false}, clickable{true}, scrollable{false};
   int scroll_y{0}, x{0}, y{0}, width{0}, height{0};
 };
@@ -81,6 +143,8 @@ void lv_obj_set_scrollable(lv_obj_t *obj, bool enabled) { obj->scrollable = enab
 void lv_obj_set_scroll_dir(lv_obj_t *, int dir) { assert(dir == LV_DIR_VER); }
 void lv_obj_set_scrollbar_mode(lv_obj_t *, int) {}
 int lv_obj_get_scroll_y(lv_obj_t *obj) { return obj->scroll_y; }
+void lv_obj_set_style_text_font(lv_obj_t *obj, const lv_font_t *font, int) { obj->font = font; }
+void lv_obj_scroll_to_y(lv_obj_t *obj, int y, int) { obj->scroll_y = y; }
 void lv_obj_readjust_scroll(lv_obj_t *obj, int) {
   int bottom = 0;
   for (const auto &child : obj->children)
@@ -150,6 +214,8 @@ struct Tile {
   virtual void on_tap() = 0;
 };
 struct Card {
+  virtual ~Card() = default;
+  virtual bool on_back() { return false; }
   virtual void open(const CardContext &) = 0;
   virtual void on_tick(uint32_t) = 0;
   virtual void on_theme() = 0;
@@ -220,6 +286,8 @@ void release(Side, Role, int) {}
 using namespace esphome::voip_phone;
 using namespace esphome::voip_stack;
 
+esphome::font::Font icons;
+
 ContactEntry entry(std::string name, ContactKind kind, std::string id, std::string account = "ha") {
   ContactEntry e;
   e.name = name;
@@ -233,6 +301,7 @@ ContactEntry entry(std::string name, ContactKind kind, std::string id, std::stri
 void test_answer_automatically() {
   VoipStack phone;
   VoipPhone plugin;
+  plugin.set_icons(&icons);
   plugin.set_phone(&phone);
   tessera::SettingsPage page;
   assert(plugin.settings(page));
@@ -253,6 +322,7 @@ void test_speed_dial() {
   VoipStack phone;
   phone.registered_line = line;
   VoipPhone plugin;
+  plugin.set_icons(&icons);
   plugin.set_phone(&phone);
   plugin.setup();
   assert(plugin.make_speed_dial);
@@ -322,11 +392,165 @@ void test_speed_dial() {
   }
 }
 
+#ifdef USE_LDAP_DIRECTORY_BROWSE
+void test_phonebook() {
+  using esphome::ldap_directory::LdapDirectory;
+  using Call = LdapDirectory::Call;
+  VoipStack phone;
+  LdapDirectory book;
+  VoipPhone plugin;
+  plugin.set_icons(&icons);
+  plugin.set_phone(&phone);
+  plugin.set_directory(&book);
+  auto desk = entry("Desk", ContactKind::SIP_ACCOUNT, "desk");
+  auto anna = entry("Anna", ContactKind::CONTACT, "anna");
+  auto radio = entry("Radio", ContactKind::MEDIA_PLAYER, "radio");
+  // Positions chosen in Home Assistant win over the grouping by kind.
+  anna.quick_dial_position = 2;
+  radio.quick_dial_position = 1;
+  anna.dial_choices = "n+3901\twork\nn+3902\tcell\n";
+  anna.provider = &book;
+  phone.book.replace_directory(&book, {desk, anna, radio});
+
+  constexpr int W = 240, ROW = 51;  // the name over the state, 45 and a gap of 6
+  lv_obj_t room;
+  auto card = std::make_unique<ContactsCard>(&plugin);
+  card->open({&room, W, 86});
+  auto &box = room.children.front();
+  auto &keys = box.children;
+  auto name = [&](int i) { return keys[i].hidden ? std::string("-") : keys[i].children[1].text; };
+  auto state = [&](int i) { return keys[i].children[2].text; };
+  auto icon = [&](int i) { return std::stoul(keys[i].children[0].text); };
+  auto arrow = [&](int i) { return !keys[i].children[3].hidden; };
+  auto tap = [&](int row, bool more = false) {
+    box.scroll_y = row * ROW;
+    tessera::tap = {more ? W - 3 : 10, 10};
+    card->on_tap();
+  };
+  assert(name(0) == "phonebook" && name(1) == "Radio" && name(2) == "Anna" && name(3) == "Desk" && name(4) == "-");
+  assert(arrow(2) && !arrow(0) && !arrow(1) && !arrow(3));
+
+  // A favorite still takes one tap. Its arrow lists the other numbers.
+  tap(2);
+  assert(phone.calls.size() == 1 && phone.calls.back().first == "anna" && !book.open);
+  book.favorite = {anna, {{"+3901", "work", false, false}, {"+3902", "cell", false, false}}, 1};
+  tap(2, true);
+  assert(phone.calls.size() == 1 && book.quick == "anna" && box.scroll_y == 0);
+  assert(name(0) == "Anna" && name(1) == "+3901" && state(1) == "number_work" && state(2) == "number_cell");
+  assert(icon(1) == 0xF00D6 && icon(2) == 0xF011C && name(3) == "-");  // briefcase, cellphone
+  assert(!arrow(1) && arrow(2) && keys[2].children[3].text == std::to_string(0xF04CE));  // the preferred one's star
+  tap(2);
+  assert(book.calls.back() == Call("anna", "quick:1", 1) && name(0) == "phonebook");
+  tap(2, true);
+  assert(card->on_back() && !book.open && name(0) == "phonebook" && !card->on_back());
+
+  // The phonebook: loading, a page, and the keys that turn it.
+  tap(0);
+  assert(book.busy && name(0) == "-" && room.children.back().text == "loading" && !room.children.back().hidden);
+  book.busy = false;
+  book.after = true;
+  auto shop = entry("Shop", ContactKind::CONTACT, "shop");
+  shop.number = "055";
+  auto carla = entry("Carla", ContactKind::SIP_ACCOUNT, "carla");
+  auto dario = entry("Dario", ContactKind::CONTACT, "dario");
+  book.page = {{shop, {}},
+               {carla, {{"carla", "201", true, false}, {"+3903", "home", false, false}}, 0},
+               {dario, {{"+3904", "fax", false, false}, {"+3905", "", false, false}}}};
+  card->on_tick(1);
+  assert(name(0) == "Shop" && state(0) == "055" && !arrow(0));
+  assert(name(1) == "Carla" && state(1) == "201" && arrow(1));
+  assert(name(2) == "Dario" && state(2) == "choose_number" && name(3) == "next_page" && name(4) == "-");
+  tap(3);
+  assert(book.turns == 1 && book.busy);
+  book.busy = false;
+  book.before = true;
+  book.after = false;
+  card->on_tick(2);
+  assert(name(0) == "previous_page" && name(3) == "Dario" && name(4) == "-");
+
+  // No preferred number: ask, never guess. Back returns to the same page.
+  const auto calls = book.calls.size();
+  const auto scope = book.scope;
+  tap(3);
+  assert(book.calls.size() == calls && name(0) == "Dario" && state(1) == "number_fax" && state(2) == "number_other");
+  tap(0);
+  assert(book.open && name(0) == "previous_page");
+  tap(3);
+  assert(card->on_back() && book.open && name(0) == "previous_page");
+  // A preferred number is one tap, and its arrow still offers the rest.
+  tap(2, true);
+  assert(name(1) == "carla (201)" && state(1) == "number_sip" && state(2) == "number_home");
+  assert(card->on_back());
+  tap(2);
+  assert(book.calls.back() == Call("carla", scope, 0));
+
+  // A page that changed since it was drawn never takes the call of the old one.
+  tap(0);
+  book.busy = false;
+  card->on_tick(3);
+  const auto before = book.calls.size();
+  book.scope = "ldap:new";
+  tap(0);
+  assert(book.calls.size() == before);
+  tap(0);
+  assert(book.calls.size() == before + 1 && book.calls.back() == Call("shop", "ldap:new", SIZE_MAX));
+
+  tap(0);
+  book.busy = false;
+  book.error = true;
+  card->on_tick(4);
+  assert(name(0) == "try_again" && name(1) == "-");
+  tap(0);
+  assert(book.busy && !book.error);
+  book.busy = false;
+  book.page.clear();
+  card->on_tick(5);
+  assert(name(0) == "-" && room.children.back().text == "no_entries");
+  // A full page fits the keys made when the card opened.
+  for (int i = 0; i < 32; ++i) book.page.push_back({entry("P" + std::to_string(i), ContactKind::CONTACT, std::to_string(i)), {}});
+  book.before = book.after = true;
+  const int opened = tessera::opened;
+  card->on_tick(6);
+  assert(tessera::opened == opened && name(33) == "next_page");
+  card.reset();
+  assert(!book.open);
+
+  // A tile only calls, without arrows. A free key leads straight to the phonebook.
+  lv_obj_t tile_room;
+  ContactsTile tile(&plugin);
+  tile.create({&tile_room, W, 4 * 46, 0, "Test"});
+  assert(tile_room.children[0].children[1].text == "Radio");
+  tessera::tap = {W - 3, 46 + 10};
+  tile.on_tap();
+  assert(phone.calls.back().first == "anna" && !book.open);
+  assert(tile_room.children[3].children[1].text == "phonebook");
+  tessera::tap = {10, 3 * 46 + 10};
+  tile.on_tap();
+  assert(tessera::opened == opened + 1 && book.busy);
+  book.browse_close();
+  tessera::opened = opened;
+  lv_obj_t full_room;
+  ContactsTile full(&plugin);
+  full.create({&full_room, W, 3 * 46, 0, "Test"});  // Every key has its contact.
+  assert(full_room.children[2].children[1].text == "Desk");
+  // Without a directory to browse, the contacts stay as they were.
+  book.available = false;
+  lv_obj_t plain;
+  ContactsCard contacts(&plugin);
+  contacts.open({&plain, W, 86});
+  assert(plain.children.front().children[0].children[1].text == "Radio");
+}
+#endif
+
 int main() {
   test_answer_automatically();
+#ifdef USE_LDAP_DIRECTORY_BROWSE
+  test_phonebook();
+#endif
   test_speed_dial();
   VoipStack phone;
   VoipPhone plugin;
+  plugin.set_icons(&icons);
   plugin.set_phone(&phone);
   auto kitchen = entry("Kitchen", ContactKind::ESP, "kitchen-with-long-stable-id", "home-account-number-one");
   auto office = entry("Office", ContactKind::SIP_ACCOUNT, "office");

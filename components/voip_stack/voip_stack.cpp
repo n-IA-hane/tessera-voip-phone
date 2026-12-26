@@ -1,3 +1,8 @@
+// From https://github.com/n-IA-hane/esphome-voip-stack
+// If my work has helped you, please consider a donation.
+// Your support helps me maintain this project and build new ones.
+// https://github.com/sponsors/n-IA-hane
+
 #include "voip_stack.h"
 
 #ifdef USE_ESP32
@@ -91,6 +96,9 @@ void VoipStack::on_shutdown() {
 #endif
 #ifdef USE_ESPHOME_VOIP_STACK_SPEAKER
   this->pending_media_start_ = ApplicationMediaStart::NONE;
+#ifdef USE_ESPHOME_VOIP_TONES
+  this->reset_rx_audio_();
+#endif
 #endif
   this->set_audio_devices_active_(false);
 #ifdef USE_ESPHOME_VOIP_STACK_SPEAKER
@@ -107,6 +115,9 @@ void VoipStack::cleanup_partial_setup_() {
   voip_audio_core::force_delete_pinned_task(&this->tx_task_handle_, &this->tx_task_stack_,
                                              this->tx_task_stack_bytes_);
 
+#ifdef USE_AUDIO_STACK_TX_NSNET
+  this->tx_nsnet_.release();
+#endif
   RAMAllocator<int16_t> i16_alloc;
   if (int16_t *mic_converted = this->mic_converted_.exchange(nullptr, std::memory_order_acq_rel)) {
     i16_alloc.deallocate(mic_converted, this->mic_processing_samples_());
@@ -157,6 +168,12 @@ void VoipStack::cleanup_partial_setup_() {
 bool VoipStack::allocate_setup_buffers_() {
 #ifdef USE_ESPHOME_VOIP_STACK_MIC
   if (this->has_microphone_()) {
+#ifdef USE_AUDIO_STACK_TX_NSNET
+    if (!this->tx_nsnet_.prepare()) {
+      ESP_LOGE(TAG, "Cannot prepare TX NSNet model or PSRAM scratch");
+      return false;
+    }
+#endif
     const size_t tx_buffer_bytes = this->tx_audio_buffer_bytes_();
     this->mic_buffer_ = this->buffers_in_psram_
         ? voip_audio_core::create_prefer_psram(tx_buffer_bytes, "voip.mic")
@@ -167,6 +184,7 @@ bool VoipStack::allocate_setup_buffers_() {
     }
   }
 
+#ifdef USE_ESPHOME_VOIP_STACK_DC_OFFSET_REMOVAL
   if (this->has_microphone_() && this->dc_offset_removal_) {
     if (this->tx_audio_format_.pcm_format != PcmFormat::S16LE) {
       ESP_LOGE(TAG, "dc_offset_removal requires voip_stack.audio.tx.pcm_format: s16le");
@@ -176,6 +194,7 @@ bool VoipStack::allocate_setup_buffers_() {
       return false;
     }
   }
+#endif
 
   // Per-iteration drain buffers; same placement policy as above.
   RAMAllocator<uint8_t> psram_u8 = this->buffers_in_psram_
@@ -301,6 +320,9 @@ bool VoipStack::setup_transport_() {
     return false;
   }
   transport->set_accept_direct_calls(this->accept_direct_calls_);
+#ifdef USE_ESPHOME_VOIP_DISTINCTIVE_RINGTONES
+  transport->set_distinctive_ringtones(this->ringtones_);
+#endif
   transport->set_calling_timeout(this->calling_timeout_ms_);
   this->transport_ = std::move(transport);
 #else
@@ -426,7 +448,7 @@ bool VoipStack::start_runtime_tasks_() {
   // still accept calls and play incoming audio through the transport recv task.
   if (this->has_microphone_()) {
     if (!voip_audio_core::start_pinned_task(VoipStack::tx_task, "voip_tx",
-                                             this->tx_task_stack_bytes_, this, VoipStack::kTxTaskPriority, 0,
+                                             this->tx_task_stack_bytes_, this, VoipStack::kTxTaskPriority, kTxTaskCore,
                                              this->audio_task_stacks_in_psram_, TAG,
                                              &this->tx_task_handle_, &this->tx_task_tcb_,
                                              &this->tx_task_stack_)) {
@@ -673,6 +695,12 @@ void VoipStack::loop() {
   }
 #endif
   bool keep_loop = state != CallState::IDLE;
+#ifdef USE_ESPHOME_VOIP_TONES
+  if (this->terminal_tone_ms_ != 0) {
+    if (millis() - this->terminal_tone_started_ >= this->terminal_tone_ms_) this->stop_terminal_tone_();
+    else keep_loop = true;
+  }
+#endif
 #if defined(USE_ESPHOME_VOIP_STACK_AUDIO_DEBUG) && defined(USE_ESPHOME_VOIP_STACK_MIC)
   keep_loop = keep_loop || (this->audio_debug_ &&
       (this->audio_debug_pcm_.pending.load(std::memory_order_acquire) ||

@@ -22,7 +22,20 @@
     "auto_answer": "Answer automatically",
     "dnd": "Do not disturb",
     "line": "Phone line",
-    "contacts": "Contacts"
+    "contacts": "Contacts",
+    "phonebook": "Phonebook",
+    "loading": "Loading",
+    "no_entries": "No entries",
+    "try_again": "Try again",
+    "previous_page": "Previous page",
+    "next_page": "Next page",
+    "choose_number": "Choose a number",
+    "number_sip": "SIP",
+    "number_cell": "Mobile",
+    "number_work": "Work",
+    "number_home": "Home",
+    "number_fax": "Fax",
+    "number_other": "Other"
   },
   "app": {
     "name": "VoIP Stack Phone",

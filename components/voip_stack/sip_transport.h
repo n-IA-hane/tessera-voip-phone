@@ -1,3 +1,8 @@
+// From https://github.com/n-IA-hane/esphome-voip-stack
+// If my work has helped you, please consider a donation.
+// Your support helps me maintain this project and build new ones.
+// https://github.com/sponsors/n-IA-hane
+
 #pragma once
 
 #include "esphome/core/defines.h"
@@ -84,6 +89,9 @@ class SipTransport : public SipPhoneTransport {
   ~SipTransport() override;
 
   void set_accept_direct_calls(bool enabled) { this->accept_direct_calls_ = enabled; }
+#ifdef USE_ESPHOME_VOIP_DISTINCTIVE_RINGTONES
+  void set_distinctive_ringtones(SipRingtoneTable table) { this->ringtones_ = table; }
+#endif
   void set_calling_timeout(uint32_t milliseconds) { this->calling_timeout_ms_ = milliseconds; }
   bool initialized() const {
 #ifdef USE_ESPHOME_VOIP_STACK_SIGNALING_PSRAM
@@ -123,6 +131,7 @@ class SipTransport : public SipPhoneTransport {
                       bool allow_missing = false);
   bool register_account(const std::string &id, bool enabled);
   bool is_registered(const std::string &id);
+  size_t get_account_summaries(SipAccountSummaries &out, SipAccountRegistrars *registrars = nullptr) const;
   bool get_account_snapshot(const std::string &id, SipAccountSnapshot *out);
   bool prepare_account_line(const std::string &id, std::string *host, uint16_t *port, bool *tcp);
   std::string registration_account_domain(const std::string &id) {
@@ -135,6 +144,16 @@ class SipTransport : public SipPhoneTransport {
     const int index = this->registration_.find(id);
     return index >= 0 ? this->registration_.account(index).config.username : std::string();
   }
+#if defined(USE_VOIP_HA_AUTO_REGISTER) && defined(USE_ESPHOME_VOIP_DIRECTORY)
+  bool same_registrar(const std::string &first, const std::string &second) const {
+    LockGuard lock(this->dialog_mutex_);
+    const int a = this->registration_.find(first), b = this->registration_.find(second);
+    if (a < 0 || b < 0) return false;
+    const auto &left = this->registration_.account(a).config;
+    const auto &right = this->registration_.account(b).config;
+    return left.registrar == right.registrar && left.port == right.port && left.domain == right.domain;
+  }
+#endif
   void clear_account_line();
   using RegistrationCallback = void (*)(void *, const std::string &, RegistrationState, uint16_t);
   using RegistrationWakeCallback = void (*)(void *, SipTransport *);
@@ -213,6 +232,9 @@ class SipTransport : public SipPhoneTransport {
   bool request_video_send(bool enabled) override;
 #endif
   SipTransportSnapshot snapshot() const override;
+#ifdef USE_ESPHOME_VOIP_CONTACT_PHOTO
+  bool get_dialog_peer(const std::string &call_id, std::string &uri, std::string &account) const;
+#endif
   uint32_t received_audio_packets() const override {
     return this->rtp_rx_packets_.load(std::memory_order_acquire);
   }
@@ -364,7 +386,10 @@ class SipTransport : public SipPhoneTransport {
   void finish_control_response_(SipClientMethod method, uint16_t status);
   void emit_dialog_status_(SipSignalType type, uint16_t status, std::string call_id,
                            std::string reason = {}, bool terminal_pending = false);
-  void emit_negotiated_media_(SipSignalType type, uint16_t status);
+  void emit_negotiated_media_(SipSignalType type, uint16_t status, bool source_changed = false);
+#ifdef USE_ESPHOME_VOIP_EARLY_MEDIA
+  bool start_early_audio_(const std::string &message, uint32_t src_ip);
+#endif
   bool send_connected_identity_update_();
   std::string build_sdp_capabilities_(uint32_t peer_ip) const;
   std::string build_sdp_offer_();
@@ -753,6 +778,9 @@ class SipTransport : public SipPhoneTransport {
   uint32_t last_invite_cseq_number_{0};
   uint32_t remote_dialog_cseq_{0};
   uint32_t last_invite_peer_ip_v4_{0};
+#ifdef USE_ESPHOME_VOIP_DISTINCTIVE_RINGTONES
+  SipRingtoneTable ringtones_;
+#endif
 #ifdef USE_ESPHOME_VOIP_PAGING
   std::vector<uint32_t> paging_auto_answer_peers_;
 #endif
@@ -802,6 +830,13 @@ class SipTransport : public SipPhoneTransport {
 #endif
   std::atomic<bool> audio_send_enabled_{true};
   std::atomic<bool> audio_receive_enabled_{true};
+#ifdef USE_ESPHOME_VOIP_EARLY_MEDIA
+  // The dialog owns the provisional branch. Only the RTP worker needs the
+  // admission gate and the previous port when a different branch answers.
+  std::string early_audio_tag_;
+  std::atomic<bool> early_audio_running_{false};
+  std::atomic<uint16_t> retired_early_port_{0};
+#endif
   bool audio_zero_connection_{false};
   std::atomic<bool> audio_receive_reset_pending_{false};
   // One validated RTP source may be reacquired after an actual RX resume.
@@ -1009,12 +1044,15 @@ class SipTransport : public SipPhoneTransport {
     AccountCommit commit{nullptr};
     void *context{nullptr};
     uint32_t retiring_revision{0};
-    bool active{false}, removing{false}, retiring{false}, restore_registration{false};
+    bool removing{false}, retiring{false}, restore_registration{false}, desired{false};
   };
-  std::unique_ptr<ManagedAccountUpdate> managed_update_;
+  // Only allocate while a change is pending. A call or an unregister on one
+  // line must not suppress, overwrite or delay a change to another identity.
+  std::array<std::unique_ptr<ManagedAccountUpdate>, MANAGED_ACCOUNT_LIMIT> managed_updates_{};
   std::atomic<uint16_t> managed_retirement_status_{0};
+  bool account_slot_available_(const std::string &id, bool after_removals) const;
   bool queue_managed_account_(const SipAccountConfig &config, bool removing, AccountCommit commit, void *context);
-  bool managed_account_needs_main_loop_() const;
+  size_t ready_managed_account_() const;
   void notify_managed_account_main_loop_();
   void pump_managed_account_(uint32_t now);
 #endif

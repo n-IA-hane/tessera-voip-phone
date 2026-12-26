@@ -22,7 +22,20 @@
     "auto_answer": "Risposta automatica",
     "dnd": "Non disturbare",
     "line": "Linea telefonica",
-    "contacts": "Contatti"
+    "contacts": "Contatti",
+    "phonebook": "Rubrica",
+    "loading": "Caricamento",
+    "no_entries": "Nessuna voce",
+    "try_again": "Riprova",
+    "previous_page": "Pagina precedente",
+    "next_page": "Pagina successiva",
+    "choose_number": "Scegli un numero",
+    "number_sip": "SIP",
+    "number_cell": "Cellulare",
+    "number_work": "Lavoro",
+    "number_home": "Casa",
+    "number_fax": "Fax",
+    "number_other": "Altro"
   },
   "app": {
     "name": "Telefono VoIP Stack",

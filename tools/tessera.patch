@@ -1,0 +1,151 @@
+diff --git a/esphome/components/ldap_directory/__init__.py b/esphome/components/ldap_directory/__init__.py
+index 1dfff65..ab933e8 100644
+--- a/esphome/components/ldap_directory/__init__.py
++++ b/esphome/components/ldap_directory/__init__.py
+@@ -128,7 +128,7 @@ def validate_config(config):
+     return config
+ 
+ 
+-CONFIG_SCHEMA = cv.All(cv.require_esphome_version(2026, 12, 0), cv.Schema({
++CONFIG_SCHEMA = cv.All(cv.require_esphome_version(2026, 11, 0), cv.Schema({
+     cv.GenerateID(): cv.declare_id(LdapDirectory),
+     cv.GenerateID("voip_stack_id"): cv.use_id(VoipStack),
+     cv.Optional("account_id"): lambda v: bounded(v, 32),
+diff --git a/esphome/components/voip_stack/__init__.py b/esphome/components/voip_stack/__init__.py
+index f9edcbd..dfa072c 100644
+--- a/esphome/components/voip_stack/__init__.py
++++ b/esphome/components/voip_stack/__init__.py
+@@ -623,7 +623,7 @@ def _distinctive_ringtones(value):
+         if not isinstance(key, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,31}", key):
+             raise cv.Invalid("Use a 1 to 32 character Alert-Info key starting with a letter or digit")
+         key = key.lower()
+-        normalized = key.replace("_", "").replace("-", "")
++        normalized = re.sub("[_-]", "", key)
+         if any(word in normalized for word in ("autoanswer", "answerafter", "intercom", "paging", "autopickup")):
+             raise cv.Invalid("Auto-answer and intercom keys are reserved")
+         if key in result:
+@@ -634,7 +634,7 @@ def _distinctive_ringtones(value):
+ 
+ VoipHAIntegration = voip_stack_ns.class_("VoipHAIntegration", cg.Component, cg.Parented.template(VoipStack))
+ 
+-CONFIG_SCHEMA = cv.All(cv.require_esphome_version(2026, 12, 0), ha_integration.prepare, cv.Schema(
++CONFIG_SCHEMA = cv.All(cv.require_esphome_version(2026, 11, 0), ha_integration.prepare, cv.Schema(
+     {
+         cv.Optional("ha_integration"): ha_integration.schema,
+         cv.Optional("registration"): registration.SCHEMA,
+@@ -1255,8 +1255,10 @@ async def _add_core_settings(var, config):
+         # esp_audio_codec 2.6+ requires revision 3 or newer on P4.
+         variant = esp32.get_esp32_variant()
+         early_p4 = variant == esp32.VARIANT_ESP32P4 and CORE.config["esp32"]["engineering_sample"]
+-        version = "2.5.0" if early_p4 else "2.7.0"
+-        esp32.add_idf_component(name="espressif/esp_audio_codec", ref=version)
++        if early_p4:
++            esp32.add_idf_component(name="espressif/esp_audio_codec", ref="2.5.0")
++        else:
++            esp32.add_idf_component(name="espressif/esp_audio_codec", ref="2.7.0")
+     cg.add_define("USE_ESPHOME_VOIP_SIP_TRANSPORT")
+     cg.add_define("USE_ESPHOME_VOIP_DTMF")
+ 
+diff --git a/esphome/components/voip_stack/ha_integration.h b/esphome/components/voip_stack/ha_integration.h
+index 97c47d1..b28c99e 100644
+--- a/esphome/components/voip_stack/ha_integration.h
++++ b/esphome/components/voip_stack/ha_integration.h
+@@ -6,7 +6,9 @@
+ #pragma once
+ #ifdef USE_VOIP_HA_INTEGRATION
+ #include "esphome/components/api/custom_api_device.h"
++#include "esphome/components/json/json_util.h"
+ #include "esphome/core/component.h"
++#include "esphome/core/version.h"
+ #include "voip_stack.h"
+ 
+ namespace esphome::voip_stack {
+@@ -28,7 +30,7 @@ class SipLineInventory final : public api::UserServiceDynamic<> {
+   void execute(uint32_t call_id, bool return_response) override {
+     if (call_id == 0) return;
+     auto *server = api::global_api_server;
+-    server->send_action_response_json(call_id, true, {}, [this](JsonObject root) {
++    const auto fill = [this](JsonObject root) {
+       root["capacity"] = SipRegistration::CAPACITY;
+       JsonArray lines = root["lines"].to<JsonArray>();
+       SipAccountSummaries summaries;
+@@ -45,7 +47,19 @@ class SipLineInventory final : public api::UserServiceDynamic<> {
+                        line.registered ? "connected" :
+                        line.state == RegistrationState::REGISTERING ? "connecting" : "disconnected";
+       }
+-    }, return_response);
++    };
++#if ESPHOME_VERSION_CODE >= VERSION_CODE(2026, 12, 0)
++    server->send_action_response_json(call_id, true, {}, fill, return_response);
++#else
++    if (return_response) {
++      json::JsonBuilder builder;
++      fill(builder.root());
++      const auto text = builder.serialize();
++      server->send_action_response(call_id, true, {}, reinterpret_cast<const uint8_t *>(text.data()), text.size());
++    } else {
++      server->send_action_response(call_id, true, {});
++    }
++#endif
+     server->unregister_active_action_call(call_id);
+   }
+ 
+diff --git a/esphome/components/voip_stack/registration.py b/esphome/components/voip_stack/registration.py
+index 720ce56..a4eb8a4 100644
+--- a/esphome/components/voip_stack/registration.py
++++ b/esphome/components/voip_stack/registration.py
+@@ -77,6 +77,13 @@ ACCOUNT_SCHEMA = cv.All(cv.Schema({
+ }), complete_account)
+ 
+ 
++def storage_profile(value):
++    # ESP-IDF NVS namespaces allow 15 bytes including our "voip_reg_" prefix.
++    if not re.fullmatch(r"[a-z0-9_]{1,6}", cv.string_strict(value)):
++        raise cv.Invalid("storage_profile must contain 1-6 lowercase letters, digits or underscores")
++    return value
++
++
+ def validate_registration(value):
+     ids = [a["account_id"] for a in value["accounts"]]
+     if len(ids) != len(set(ids)):
+@@ -116,6 +123,7 @@ def final_validate(config):
+ 
+ 
+ _ENGINE_SCHEMA = cv.All(cv.Schema({
++    cv.Optional("storage_profile"): storage_profile,
+     cv.Optional("keepalive_interval", default="15s"): keepalive_interval,
+     cv.Optional("message_waiting", default=False): cv.boolean,
+     cv.Optional("max_accounts", default=2): cv.int_range(min=1, max=4),
+@@ -159,6 +167,8 @@ async def to_code(parent, config):
+     if conf["message_waiting"]:
+         cg.add_define("USE_ESPHOME_VOIP_MWI")
+     cg.add_define("VOIP_REGISTRATION_CAPACITY", conf["max_accounts"])
++    if "storage_profile" in conf:
++        cg.add_define("VOIP_REGISTRATION_NVS_NAMESPACE", "voip_reg_" + conf["storage_profile"])
+     esp32.include_builtin_idf_component("mbedtls")
+     cg.add(parent.configure_registration(conf["accept_direct_calls"], conf["default_line"]))
+     cg.add(parent.set_registration_keepalive_interval(conf["keepalive_interval"] * 1000))
+diff --git a/esphome/components/voip_stack/voip_registration.cpp b/esphome/components/voip_stack/voip_registration.cpp
+index 12c0251..bf0343c 100644
+--- a/esphome/components/voip_stack/voip_registration.cpp
++++ b/esphome/components/voip_stack/voip_registration.cpp
+@@ -14,6 +14,10 @@
+ #include "sip_transport.h"
+ #include "sip_message.h"
+ 
++#ifndef VOIP_REGISTRATION_NVS_NAMESPACE
++#define VOIP_REGISTRATION_NVS_NAMESPACE "voip_reg"
++#endif
++
+ namespace esphome::voip_stack {
+ void VoipStack::dump_registration_memory_() {
+   ESP_LOGI("voip_stack.registration", "capacity=%u saved_bytes=%u saved_allocated=%s saved_psram=%s",
+@@ -102,7 +106,7 @@ void VoipStack::initialize_registration_() {
+     return;
+   }
+   if (this->registration_nvs_handle_ != 0) nvs_close(this->registration_nvs_handle_);
+-  if (nvs_open("voip_reg", NVS_READWRITE, &this->registration_nvs_handle_) != ESP_OK)
++  if (nvs_open(VOIP_REGISTRATION_NVS_NAMESPACE, NVS_READWRITE, &this->registration_nvs_handle_) != ESP_OK)
+     this->registration_nvs_handle_ = 0;
+   this->load_registration_saved_();
+   SavedPreferredLine preferred;

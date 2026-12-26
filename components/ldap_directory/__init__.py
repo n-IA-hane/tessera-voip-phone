@@ -1,3 +1,8 @@
+# From https://github.com/n-IA-hane/esphome-voip-stack
+# If my work has helped you, please consider a donation.
+# Your support helps me maintain this project and build new ones.
+# https://github.com/sponsors/n-IA-hane
+
 """LDAPv3 directory, committed atomically into the existing SIP phonebook."""
 
 import re
@@ -106,6 +111,16 @@ def validate_config(config):
         config["account_id"] = "ha"
     if config["tls"]:
         config["tls_support"] = True
+    # A display package may be reused with an external LDAP provider.
+    # Resolve its default only after ESPHome has merged the user's overrides.
+    if config["browse"] == "auto":
+        config["browse"] = config["managed_by_ha"]
+        if not config["browse"]:
+            config.pop("on_browse_change", None)
+    if config["browse"] and not config["managed_by_ha"]:
+        raise cv.Invalid("browse requires managed_by_ha")
+    if "on_browse_change" in config and not config["browse"]:
+        raise cv.Invalid("on_browse_change requires browse")
     if config["managed_by_ha"]:
         if config.get("account_id") != "ha":
             raise cv.Invalid("managed_by_ha requires account_id: ha")
@@ -113,7 +128,7 @@ def validate_config(config):
     return config
 
 
-CONFIG_SCHEMA = cv.All(cv.require_esphome_version(2026, 10, 0), cv.Schema({
+CONFIG_SCHEMA = cv.All(cv.require_esphome_version(2026, 11, 0), cv.Schema({
     cv.GenerateID(): cv.declare_id(LdapDirectory),
     cv.GenerateID("voip_stack_id"): cv.use_id(VoipStack),
     cv.Optional("account_id"): lambda v: bounded(v, 32),
@@ -138,6 +153,9 @@ CONFIG_SCHEMA = cv.All(cv.require_esphome_version(2026, 10, 0), cv.Schema({
     cv.Optional("buffer_in_psram", default=True): cv.boolean,
     cv.Optional("api_actions", default=False): cv.boolean,
     cv.Optional("managed_by_ha", default=False): cv.boolean,
+    cv.Optional("contact_photos", default=False): cv.boolean,
+    cv.Optional("browse", default=False): cv.Any(cv.one_of("auto", lower=True), cv.boolean),
+    cv.Optional("on_browse_change"): automation.validate_automation(),
     cv.Optional("on_update"): automation.validate_automation(),
     cv.Optional("on_error"): automation.validate_automation(),
     cv.Optional("on_truncated"): automation.validate_automation(),
@@ -174,11 +192,19 @@ async def to_code(config):
     cg.add_define("USE_ESPHOME_VOIP_CONTACT_METADATA")
     if config["tls_support"]:
         cg.add_define("USE_PHONE_CLIENT_TLS")
-        esp32.add_idf_sdkconfig_option("CONFIG_MBEDTLS_CERTIFICATE_BUNDLE", True)
+        esp32.request_tls()
+        esp32.require_certificate_bundle()
     if config["task_stack_in_psram"]:
         esp32.add_idf_sdkconfig_option("CONFIG_SPIRAM_ALLOW_STACK_EXTERNAL_MEMORY", True)
     if config["api_actions"]:
         cg.add_define("USE_LDAP_DIRECTORY_API")
+    if config["managed_by_ha"]:
+        cg.add_define("USE_LDAP_DIRECTORY_MANAGED_LINES")
+        cg.add_define("USE_LDAP_DIRECTORY_QUICK_DIAL")
+    if config["browse"]:
+        cg.add_define("USE_LDAP_DIRECTORY_BROWSE")
+    if config["contact_photos"]:
+        cg.add_define("USE_ESPHOME_VOIP_CONTACT_PHOTO")
     var = cg.new_Pvariable(config[CONF_ID])
     await cg.register_component(var, config)
     parent = await cg.get_variable(config["voip_stack_id"])
@@ -193,6 +219,10 @@ async def to_code(config):
     cg.add(var.set_refresh_interval(config["refresh_interval"].total_milliseconds))
     for key in ("max_entries", "receive_buffer_size", "task_core", "task_priority", "task_stack_size", "task_stack_in_psram", "buffer_in_psram"):
         cg.add(getattr(var, f"set_{key}")(config[key]))
+    if config["browse"]:
+        cg.add(var.set_browse_enabled(True))
+        for conf in config.get("on_browse_change", []):
+            await automation.build_automation(var.get_browse_change_trigger(), [], conf)
     for event in ("update", "error", "truncated", "invalid_records"):
         for conf in config.get(f"on_{event}", []):
             await automation.build_automation(getattr(var, f"get_{event}_trigger")(), [(cg.uint32, "value")], conf)

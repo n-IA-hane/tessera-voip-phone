@@ -1,6 +1,11 @@
+// From https://github.com/n-IA-hane/esphome-voip-stack
+// If my work has helped you, please consider a donation.
+// Your support helps me maintain this project and build new ones.
+// https://github.com/sponsors/n-IA-hane
+
 #include "voip_stack.h"
 #include "sip_message.h"
-#ifdef USE_ESPHOME_VOIP_REGISTRATION
+#if defined(USE_ESPHOME_VOIP_REGISTRATION) || defined(USE_ESPHOME_VOIP_CONTACT_PHOTO)
 #include "sip_transport.h"
 #endif
 
@@ -64,12 +69,19 @@ void VoipStack::clear_call_identity_() {
   this->incoming_setup_pending_ = false;
   this->incoming_media_answer_pending_ = false;
   this->incoming_answer_accepted_ = false;
+  this->incoming_auto_answered_.store(false, std::memory_order_release);
   this->current_call_id_.clear();
   this->current_caller_route_id_.clear();
   this->current_caller_name_.clear();
   this->current_dest_route_id_.clear();
   this->current_dest_name_.clear();
   this->current_dialed_dest_name_.clear();
+#ifdef USE_ESPHOME_VOIP_DISTINCTIVE_RINGTONES
+  this->incoming_ringtone_ = nullptr;
+#endif
+#ifdef USE_ESPHOME_VOIP_CALLER_IMAGES
+  this->incoming_photo_ = {};
+#endif
 }
 
 VoipStack::CallSnapshot VoipStack::snapshot_call_identity_() const {
@@ -85,6 +97,18 @@ std::string VoipStack::get_active_peer_name() const {
   if (this->current_call_id_.empty()) return {};
   return this->current_dialed_dest_name_.empty() ? this->current_caller_name_ : this->current_dest_name_;
 }
+
+#ifdef USE_ESPHOME_VOIP_CONTACT_PHOTO
+const ContactEntry *VoipStack::get_active_peer_contact() const {
+  const auto state = this->get_call_state();
+  if (state == CallState::IDLE || call_state_is_terminating(state) || this->transport_ == nullptr) return nullptr;
+  const auto *sip = static_cast<const SipTransport *>(this->transport_.get());
+  std::string uri, account;
+  if (!sip->get_dialog_peer(this->get_current_call_id_(), uri, account)) return nullptr;
+  return this->phonebook_.find_peer(uri, account,
+      [this](const ContactEntry &entry) { return this->get_contact_account_view(entry); });
+}
+#endif
 
 std::string VoipStack::get_current_call_id_() const {
   LockGuard l(this->call_state_mutex_);
@@ -216,11 +240,6 @@ void VoipStack::start_call_() {
 }
 
 void VoipStack::start_call_attempt_(bool via_ha) {
-#ifdef USE_VOIP_HA_AUTO_REGISTER
-  const std::string &caller_name = this->get_caller_display_name();
-#else
-  const std::string &caller_name = this->device_name_;
-#endif
   const CallSnapshot previous = this->snapshot_call_identity_();
   std::string dial_ip = this->get_current_contact_ip();
   uint16_t dial_port = this->get_current_contact_port();
@@ -266,6 +285,13 @@ void VoipStack::start_call_attempt_(bool via_ha) {
     caller_route = sip->registration_account_username(outgoing_line);
   }
 #endif
+#ifdef USE_VOIP_HA_AUTO_REGISTER
+  // The legacy display-name action describes the primary HA account only.
+  const std::string &caller_name = outgoing_line != "ha" && is_managed_account_id(outgoing_line)
+      ? caller_route : this->get_caller_display_name();
+#else
+  const std::string &caller_name = this->device_name_;
+#endif
   const std::string dest_route = via_ha ? previous.dest_route : !this->pending_dialplan_target_.empty()
       ? this->pending_dialplan_target_
       : (this->get_current_destination_route().empty()
@@ -310,6 +336,9 @@ void VoipStack::start_call_attempt_(bool via_ha) {
   this->set_call_identity_(call_id, caller_route, caller_name,
                             dest_route, dest_name, true);
 #ifdef USE_ESPHOME_VOIP_STACK_SPEAKER
+#ifdef USE_ESPHOME_VOIP_TONES
+  this->stop_terminal_tone_();
+#endif
   // Claim this receive session before any signaling can admit its RTP.
   this->reset_rx_audio_();
   if (this->transport_ != nullptr) {
@@ -361,7 +390,19 @@ void VoipStack::start_call_attempt_(bool via_ha) {
   this->begin_application_media_start_(ApplicationMediaStart::ORIGINATE);
 }
 
+#ifdef USE_ESPHOME_VOIP_TONES
+void VoipStack::stop_terminal_tone_() {
+  if (!this->terminal_tone_ms_) return;
+  this->reset_rx_audio_();
+  if (this->speaker_ != nullptr) this->speaker_->stop();
+  this->notify_audio_tasks_();
+}
+#endif
+
 void VoipStack::stop() {
+#ifdef USE_ESPHOME_VOIP_TONES
+  this->stop_terminal_tone_();
+#endif
   // Terminal states already own their reason and deferred IDLE transition. A
   // repeated button/API stop must not replace that snapshot with local_hangup.
   if (!this->is_active()) {
@@ -453,6 +494,9 @@ void VoipStack::decline_call(const std::string &reason) {
 }
 
 void VoipStack::call_toggle() {
+#ifdef USE_LDAP_DIRECTORY_BROWSE
+  if (this->is_idle() && this->directory_navigation_ && this->directory_navigation_(0)) return;
+#endif
   if (this->is_ringing()) {
     this->answer_call();
   } else if (this->is_active()) {
@@ -704,6 +748,11 @@ void VoipStack::finish_application_media_start_(ApplicationMediaStart action) {
   }
 #endif
   this->reset_peer_audio_watchdog_(true);
+#ifdef USE_ESPHOME_VOIP_EARLY_MEDIA
+  // Keep the jitter queue live across confirmation of the same source.
+  if (action == ApplicationMediaStart::CONFIRM && this->media_rx_queue_depth_.load(std::memory_order_acquire))
+    this->first_audio_received_.store(true, std::memory_order_release);
+#endif
   if (this->transport_ && !this->transport_->commit_media_path()) {
     this->transport_->abort_media_path();
     this->request_call_termination_({CallEndReason::TRANSPORT_UNREACHABLE, nullptr, SipTerminationAction::BYE, false});
@@ -760,7 +809,7 @@ void VoipStack::set_in_call_(bool on) {
     // Keep any current-call prebuffer already admitted by the RTP worker.
     this->start_speaker_for_current_rx_();
 #endif
-#ifdef USE_ESPHOME_VOIP_STACK_MIC
+#ifdef USE_ESPHOME_VOIP_STACK_DC_OFFSET_REMOVAL
     for (auto &state : this->dc_blockers_) state = {};
     this->dc_channel_phase_ = 0;
 #endif
@@ -779,6 +828,24 @@ void VoipStack::set_in_call_(bool on) {
 #endif
 #ifdef USE_ESPHOME_VOIP_STACK_SPEAKER
     this->reset_rx_audio_();
+#ifdef USE_ESPHOME_VOIP_TONES
+    // Release SIP and capture immediately. Only the local sink remains in
+    // preroll for two short pulses, cancellable by stop() or a new dialog.
+    const auto terminal = this->pending_end_tone_;
+    this->pending_end_tone_ = ProgressTone::NONE;
+    if (terminal != ProgressTone::NONE && this->speaker_ != nullptr &&
+        this->get_current_rx_audio_format_().is_valid() && !this->speaker_->get_mute_state() &&
+        this->get_volume() > 0.001f) {
+      this->terminal_tone_started_ = millis();
+      this->terminal_tone_ms_ = progress_pattern(this->tone_country_, terminal).terminal_ms();
+      const uint32_t revision = this->rx_audio_revision_.load(std::memory_order_acquire);
+      this->progress_tone_.store(terminal, std::memory_order_release);
+      this->rx_playout_state_.store((revision << 3U) | static_cast<uint8_t>(RxPlayoutPhase::READY),
+                                    std::memory_order_release);
+      this->notify_audio_tasks_();
+      this->enable_loop_soon_any_context();
+    } else
+#endif
     if (this->speaker_ != nullptr) {
       this->speaker_->stop();
     }
@@ -860,7 +927,10 @@ void VoipStack::set_call_state_(CallState new_state) {
       break;
     case CallState::REMOTE_RINGING:
       this->publish_last_reason_("");
-      this->defer([this, trigger_peer]() { this->dest_ringing_trigger_.trigger(trigger_peer); });
+      this->defer([this, trigger_peer, call_id = trigger_call.call_id]() {
+        if (this->call_state_.load(std::memory_order_acquire) == CallState::REMOTE_RINGING &&
+            this->get_current_call_id_() == call_id) this->dest_ringing_trigger_.trigger(trigger_peer);
+      });
       break;
     case CallState::RINGING:
       this->publish_last_reason_("");
@@ -871,7 +941,10 @@ void VoipStack::set_call_state_(CallState new_state) {
       break;
     case CallState::IN_CALL:
       this->publish_last_reason_("");
-      this->defer([this, trigger_peer]() { this->in_call_trigger_.trigger(trigger_peer); });
+      this->defer([this, trigger_peer, call_id = trigger_call.call_id]() {
+        if (this->is_in_call() && this->get_current_call_id_() == call_id)
+          this->in_call_trigger_.trigger(trigger_peer);
+      });
       break;
     case CallState::TERMINATING:
     case CallState::BUSY:
@@ -1080,7 +1153,18 @@ void VoipStack::finish_call_termination_() {
 
 void VoipStack::on_audio_received_(const TransportAudioFrame &frame) {
 #ifdef USE_ESPHOME_VOIP_STACK_SPEAKER
-  if (this->rx_playout_phase_(this->rx_audio_revision_.load(std::memory_order_acquire)) != RxPlayoutPhase::ACTIVE) return;
+  const auto phase = this->rx_playout_phase_(this->rx_audio_revision_.load(std::memory_order_acquire));
+  if (phase != RxPlayoutPhase::ACTIVE) {
+#ifdef USE_ESPHOME_VOIP_EARLY_MEDIA
+    // The verified RTP worker may run before the loop drains its deferred
+    // 18x. Queue those packets but keep the sink gated until activation.
+    const auto state = this->call_state_.load(std::memory_order_acquire);
+    if (phase != RxPlayoutPhase::READY || (state != CallState::CALLING && state != CallState::REMOTE_RINGING))
+      return;
+#else
+    return;
+#endif
+  }
 #else
   const CallState state = this->call_state_.load(std::memory_order_acquire);
   if (state != CallState::CONNECTING && state != CallState::IN_CALL) {
@@ -1186,7 +1270,14 @@ void VoipStack::on_sip_signal_received_(const SipSignal &msg) {
       const std::string dest_name = in_dest_name.empty() ? this->device_name_ : in_dest_name;
       this->set_call_identity_(incoming_cid, in_caller_route, in_caller_name,
                                 dest_route, dest_name);
+#ifdef USE_ESPHOME_VOIP_CALLER_IMAGES
+      // Only after INVITE admission. A busy or replayed request cannot replace this peer.
+      this->incoming_photo_ = msg.incoming_photo;
+#endif
 #ifdef USE_ESPHOME_VOIP_STACK_SPEAKER
+#ifdef USE_ESPHOME_VOIP_TONES
+      this->stop_terminal_tone_();
+#endif
       this->reset_rx_audio_();
 #endif
       this->incoming_setup_pending_ = true;
@@ -1217,6 +1308,7 @@ void VoipStack::on_sip_signal_received_(const SipSignal &msg) {
 #ifdef USE_ESPHOME_VOIP_PAGING
       automatic = !msg.paging_manual_answer && (automatic || msg.paging_auto_answer);
 #endif
+      this->incoming_auto_answered_.store(automatic, std::memory_order_release);
       if (automatic) {
         this->complete_incoming_answer_(true);
       } else {
@@ -1229,6 +1321,9 @@ void VoipStack::on_sip_signal_received_(const SipSignal &msg) {
         }
         this->ringing_start_time_ = millis();
         this->incoming_setup_pending_ = false;
+#ifdef USE_ESPHOME_VOIP_DISTINCTIVE_RINGTONES
+        this->incoming_ringtone_ = msg.ringtone_url;
+#endif
         this->set_call_state_(CallState::RINGING);
         ESP_LOGI(TAG, "%s: ringing (waiting for local answer)", this->device_name_.c_str());
       }
@@ -1274,6 +1369,10 @@ void VoipStack::on_sip_signal_received_(const SipSignal &msg) {
       if (this->ignore_if_idle_or_stale_("CONNECTED_IDENTITY", in_call_id)) {
         break;
       }
+#ifdef USE_ESPHOME_VOIP_CALLER_IMAGES
+      // UPDATE and committed REFER can replace a peer without replacing the application Call-ID.
+      this->incoming_photo_ = {};
+#endif
       if (msg.media_source_changed) {
 #ifdef USE_ESPHOME_VOIP_STACK_SPEAKER
         this->reset_rx_audio_(true);
@@ -1343,6 +1442,12 @@ void VoipStack::on_sip_signal_received_(const SipSignal &msg) {
                SipTerminationAction::BYE, false});
           break;
         }
+#ifdef USE_ESPHOME_VOIP_TONES
+        this->progress_tone_.store(ProgressTone::NONE, std::memory_order_release);
+#endif
+#ifdef USE_ESPHOME_VOIP_EARLY_MEDIA
+        if (msg.media_source_changed) this->reset_rx_audio_();
+#endif
         this->set_current_media_formats_(msg.selected_tx_format, msg.selected_rx_format, msg.selected_tx_format,
                                          msg.selected_rx_format);
         if (this->transport_ && !this->transport_->prepare_media_path()) {
@@ -1388,7 +1493,7 @@ void VoipStack::on_sip_signal_received_(const SipSignal &msg) {
     case SipSignalType::PROTOCOL_ERROR: {
       if (this->ignore_if_idle_or_stale_(sip_signal_type_name(msg.type), in_call_id)) break;
       CallEndReason reason = CallEndReason::DECLINED;
-      if (msg.status_code == 486 || in_reason == kReasonBusy) reason = CallEndReason::BUSY;
+      if (msg.status_code == 486 || msg.status_code == 600 || in_reason == kReasonBusy) reason = CallEndReason::BUSY;
       else if (msg.status_code == 487 || in_reason == kReasonCancelled) reason = CallEndReason::CANCELLED;
       else if (msg.status_code == 488 || in_reason == kReasonMediaIncompatible) reason = CallEndReason::MEDIA_INCOMPATIBLE;
       else if (msg.status_code == 408 || in_reason == kReasonTimeout) reason = CallEndReason::TIMEOUT;
@@ -1405,6 +1510,13 @@ void VoipStack::on_sip_signal_received_(const SipSignal &msg) {
                in_call_id.c_str());
       const CallSnapshot failed_attempt = this->snapshot_call_identity_();
       const CallState failed_state = this->call_state_.load(std::memory_order_acquire);
+#ifdef USE_ESPHOME_VOIP_TONES
+      if (msg.type == SipSignalType::FINAL_RESPONSE && !in_call_id.empty() &&
+          this->audible_rx_revision_.load(std::memory_order_acquire) !=
+              this->rx_audio_revision_.load(std::memory_order_acquire) &&
+          (failed_state == CallState::CALLING || failed_state == CallState::REMOTE_RINGING))
+        this->pending_end_tone_ = final_progress_tone(msg.status_code);
+#endif
       if (reason == CallEndReason::MEDIA_INCOMPATIBLE &&
           (failed_state == CallState::CALLING || failed_state == CallState::REMOTE_RINGING ||
            failed_state == CallState::CONNECTING) &&
@@ -1425,16 +1537,46 @@ void VoipStack::on_sip_signal_received_(const SipSignal &msg) {
       break;
     }
 
-    case SipSignalType::STATUS_180_RINGING:
-      if (this->call_state_.load(std::memory_order_acquire) == CallState::CALLING) {
-        ESP_LOGI(TAG, "%s: dest is ringing (call_id=%s)",
-                 this->device_name_.c_str(),
-                 in_call_id.c_str());
-        this->set_call_state_(CallState::REMOTE_RINGING);
-      } else {
-        ESP_LOGD(TAG, "180 ignored in state %s", this->get_call_state_str());
+    case SipSignalType::STATUS_PROGRESS:
+    case SipSignalType::STATUS_180_RINGING: {
+      const auto state = this->call_state_.load(std::memory_order_acquire);
+      if ((state != CallState::CALLING && state != CallState::REMOTE_RINGING) ||
+          in_call_id.empty() || in_call_id != this->get_current_call_id_() ||
+          msg.status_code <= 100 || msg.status_code >= 200) break;
+#ifdef USE_ESPHOME_VOIP_STACK_SPEAKER
+      if (this->pending_media_start_ == ApplicationMediaStart::CONFIRM) break;
+#endif
+#ifdef USE_ESPHOME_VOIP_EARLY_MEDIA
+      // An early SDP answer authorizes RX only. The first accepted packet
+      // replaces local ringback. Merely receiving SDP must not silence it.
+      if (msg.early_media && msg.selected_rx_format.is_valid() &&
+          audio_format_list_contains(this->rx_audio_formats_, msg.selected_rx_format)) {
+        this->set_current_rx_audio_format_(msg.selected_rx_format);
+        this->activate_rx_playout_();
       }
+#endif
+      if (msg.status_code == 180 && state == CallState::CALLING) {
+#ifdef USE_ESPHOME_VOIP_TONES
+        if (this->audible_rx_revision_.load(std::memory_order_acquire) !=
+            this->rx_audio_revision_.load(std::memory_order_acquire)) {
+          this->progress_tone_.store(ProgressTone::RINGBACK, std::memory_order_release);
+          this->notify_audio_tasks_();
+        }
+#endif
+        this->set_call_state_(CallState::REMOTE_RINGING);
+      }
+#ifdef USE_ESPHOME_VOIP_PROGRESS_EVENTS
+      this->defer([this, code = msg.status_code, id = in_call_id]() {
+        const auto current = this->call_state_.load(std::memory_order_acquire);
+#ifdef USE_ESPHOME_VOIP_STACK_SPEAKER
+        if (this->pending_media_start_ == ApplicationMediaStart::CONFIRM) return;
+#endif
+        if ((current == CallState::CALLING || current == CallState::REMOTE_RINGING) &&
+            id == this->get_current_call_id_()) this->call_progress_trigger_.trigger(code);
+      });
+#endif
       break;
+    }
 
     case SipSignalType::OPTIONS:
       ESP_LOGD(TAG, "OPTIONS handled by SIP transport");

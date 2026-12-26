@@ -2,6 +2,7 @@
 
 import json
 import os
+import re
 from pathlib import Path
 import shutil
 import subprocess
@@ -19,7 +20,7 @@ class PackageTest(unittest.TestCase):
     def test_self_contained_phone(self):
         # A plain YAML loader also rejects !include and !secret dependencies.
         config = yaml.safe_load((ROOT / "plugin.yaml").read_text())
-        self.assertEqual(set(config), {"voip_stack", "ldap_directory", "voip_phone"})
+        self.assertEqual(set(config), {"voip_stack", "ldap_directory", "font", "voip_phone"})
         phone = config["voip_stack"]
         self.assertEqual(phone["microphone"], "ts_microphone")
         self.assertEqual(phone["speaker"], "ts_speaker")
@@ -27,6 +28,9 @@ class PackageTest(unittest.TestCase):
         self.assertEqual(config["voip_phone"]["phone"], phone["id"])
         self.assertEqual(config["ldap_directory"]["voip_stack_id"], phone["id"])
         self.assertIs(config["ldap_directory"]["managed_by_ha"], True)
+        self.assertEqual(config["voip_phone"]["directory"], config["ldap_directory"]["id"])
+        # A fixed true would reject the external PBX part, which turns managed_by_ha off.
+        self.assertEqual(config["ldap_directory"]["browse"], "auto")
         for option in ("auto_register", "compile_custom_services"):
             self.assertIs(phone["ha_integration"][option], True)
         for component in (*FIRMWARE, "voip_phone"):
@@ -34,6 +38,12 @@ class PackageTest(unittest.TestCase):
         self.assertTrue((ROOT / "components/voip_phone/sounds/ring.wav").is_file())
         for path in (ROOT / "components").rglob("*"):
             self.assertFalse(path.is_symlink(), str(path))
+
+    def test_every_drawn_icon_is_in_the_font(self):
+        code = (ROOT / "components/voip_phone/voip_phone.cpp").read_text()
+        drawn = {chr(int(value, 16)) for value in re.findall(r"ICON_\w+ = 0x([0-9A-F]+);", code)}
+        icons, = yaml.safe_load((ROOT / "plugin.yaml").read_text())["font"]
+        self.assertEqual(sorted(drawn), sorted(icons["glyphs"]))
 
     def test_editor_and_screen_languages(self):
         manifest = yaml.safe_load((ROOT / "tessera-plugin.yaml").read_text())
@@ -81,6 +91,7 @@ class FirmwareSourceTest(unittest.TestCase):
             (folder / "tools").mkdir()
             (folder / "components").mkdir()
             sync = shutil.copy(ROOT / "tools/sync_firmware.sh", folder / "tools")
+            shutil.copy(ROOT / "tools/tessera.patch", folder / "tools")
             subprocess.run([sync, os.environ["VOIP_STACK_SOURCE"], metadata["ref"]], check=True)
 
             def bundle(root):

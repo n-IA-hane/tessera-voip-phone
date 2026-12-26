@@ -5,7 +5,7 @@
 
 # The manifest: what the Tessera app shows for this plugin. Every name and hint is a key into translations/.
 id: voip_phone
-version: 2026.12.2
+version: 2027.1.0
 api: "0.31"
 icon: phone
 maintainer: n-IA-hane

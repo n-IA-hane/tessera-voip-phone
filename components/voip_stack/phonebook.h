@@ -1,3 +1,8 @@
+// From https://github.com/n-IA-hane/esphome-voip-stack
+// If my work has helped you, please consider a donation.
+// Your support helps me maintain this project and build new ones.
+// https://github.com/sponsors/n-IA-hane
+
 #pragma once
 #ifdef ESP_PLATFORM
 #include "esphome/core/defines.h"
@@ -35,7 +40,7 @@ enum class ContactEndpointType : uint8_t {
   SIP,
 };
 
-enum class ContactKind : uint8_t { UNKNOWN, ESP, SIP_ACCOUNT, BROWSER, CONTACT, AUTOMATION, GROUP, SERVICE };
+enum class ContactKind : uint8_t { UNKNOWN, ESP, SIP_ACCOUNT, BROWSER, CONTACT, AUTOMATION, GROUP, SERVICE, MEDIA_PLAYER };
 inline ContactKind contact_kind_from_string(std::string_view value) {
   if (value == "esphome" || value == "esp") return ContactKind::ESP;
   if (value == "sip_account") return ContactKind::SIP_ACCOUNT;
@@ -44,6 +49,7 @@ inline ContactKind contact_kind_from_string(std::string_view value) {
   if (value == "automation") return ContactKind::AUTOMATION;
   if (value == "group") return ContactKind::GROUP;
   if (value == "service") return ContactKind::SERVICE;
+  if (value == "media_player") return ContactKind::MEDIA_PLAYER;
   return ContactKind::UNKNOWN;
 }
 
@@ -85,12 +91,28 @@ struct ContactEntry {
   ContactOrigin origin{ContactOrigin::MANUAL};
   ContactKind kind{ContactKind::UNKNOWN};
   bool auto_blf{false};
+#ifdef USE_LDAP_DIRECTORY_BROWSE
+  // Move the compact alternatives with the row through staging, sorting
+  // and atomic admission. No second index or parallel contact book.
+  ContactText dial_choices;
+#endif
+#ifdef USE_LDAP_DIRECTORY_QUICK_DIAL
+  // Fits before the next aligned string. Zero keeps the existing display order.
+  uint8_t quick_dial_position{0};
+  uint8_t quick_dial_order() const { return this->quick_dial_position ? this->quick_dial_position : UINT8_MAX; }
+#endif
 #ifdef USE_ESPHOME_VOIP_CONTACT_METADATA
   ContactText id;
   ContactText account_id;
 #endif
 #ifdef USE_ESPHOME_VOIP_DIRECTORY
   const void *provider{nullptr};
+#endif
+#ifdef USE_ESPHOME_VOIP_CONTACT_PHOTO
+  // Directory display media: an http(s) photo link and '\n'-separated categories.
+  ContactText photo_url;
+  ContactText categories;
+  ContactText other_numbers;
 #endif
 #ifdef USE_ESPHOME_VOIP_CONTACT_METADATA
   std::string_view stable_id() const {
@@ -108,6 +130,24 @@ struct ContactEntry {
 inline bool contact_can_auto_blf(const ContactEntry &entry) {
   return entry.auto_blf && (entry.kind == ContactKind::ESP || entry.kind == ContactKind::SIP_ACCOUNT ||
       entry.kind == ContactKind::BROWSER || entry.kind == ContactKind::CONTACT);
+}
+#endif
+
+#ifdef USE_ESPHOME_VOIP_CONTACT_PHOTO
+inline bool contact_list_contains(std::string_view rest, std::string_view value) {
+  if (value.empty() || value.find('\n') != std::string_view::npos) return false;
+  while (!rest.empty()) {
+    const size_t end = rest.find('\n');
+    if (rest.substr(0, end) == value) return true;
+    if (end == std::string_view::npos) break;
+    rest.remove_prefix(end + 1);
+  }
+  return false;
+}
+
+/// Exact, case-sensitive match against one of the contact's categories.
+inline bool contact_has_category(const ContactEntry &entry, std::string_view category) {
+  return contact_list_contains(entry.categories, category);
 }
 #endif
 
@@ -294,9 +334,18 @@ class Phonebook {
     if (info != nullptr) *info = {};
     for (size_t i = 0; i < count; ++i) {
       if (!valid_entry_(entries[i])) return DirectoryCommitResult::INVALID;
-      for (size_t j = 0; j < i; ++j)
-        if (same_identity_(entries[j], entries[i]))
-          return DirectoryCommitResult::INVALID;
+      for (size_t j = 0; j < i; ++j) {
+        const auto &a = entries[j], &b = entries[i];
+        if (!same_identity_(a, b)) continue;
+#ifdef USE_LDAP_DIRECTORY_QUICK_DIAL
+        // Two selected people can share one office number. Only their
+        // distinct public IDs select them. A route alone remains ambiguous.
+        if (a.quick_dial_position && b.quick_dial_position && a.quick_dial_position != b.quick_dial_position &&
+            a.kind == ContactKind::CONTACT && b.kind == ContactKind::CONTACT && !a.auto_blf && !b.auto_blf &&
+            a.stable_id() != b.stable_id()) continue;
+#endif
+        return DirectoryCommitResult::INVALID;
+      }
     }
     const auto retained = [source, provider](const ContactEntry &entry) {
       (void) provider;
@@ -429,6 +478,10 @@ class Phonebook {
       return left.size() == right.size() ? 0 : left.size() < right.size() ? -1 : 1;
     };
     std::sort(this->entries_.begin(), this->entries_.end(), [&](const ContactEntry &left, const ContactEntry &right) {
+#ifdef USE_LDAP_DIRECTORY_QUICK_DIAL
+      if (left.quick_dial_position != right.quick_dial_position)
+        return left.quick_dial_order() < right.quick_dial_order();
+#endif
       const int name = compare_name(left.name, right.name);
       if (name != 0) return name < 0;
       const auto username = [](const ContactEntry &entry) {
@@ -463,6 +516,33 @@ class Phonebook {
     return &this->entries_[this->index_ % this->entries_.size()];
   }
   const ContactEntry *at(size_t index) const { return index < this->entries_.size() ? &this->entries_[index] : nullptr; }
+#ifdef USE_ESPHOME_VOIP_CONTACT_PHOTO
+  /// Resolve the SIP dialog identity without moving the selected contact.
+  template<typename AccountFor>
+  const ContactEntry *find_peer(std::string_view uri, std::string_view account, AccountFor account_for) const {
+    SipTargetParts peer;
+    if (account.empty() || !sip_parse_target_uri(uri, peer)) return nullptr;
+    const size_t first = peer.user.front() == '+' ? 1 : 0;
+    const bool numeric = peer.user.size() > first && peer.user.find_first_not_of("0123456789*#", first) == peer.user.npos;
+    const ContactEntry *address = nullptr, *number = nullptr;
+    bool ambiguous_number = false;
+    for (const auto &entry : this->entries_) {
+      if (account_for(entry) != account) continue;
+      if (sip_matches_aor(peer, entry.route)) {
+        if (address != nullptr) return nullptr;
+        address = &entry;
+      } else if (numeric && (entry.kind == ContactKind::CONTACT || entry.kind == ContactKind::UNKNOWN) &&
+                 (entry.number == peer.user || contact_list_contains(entry.other_numbers, peer.user))) {
+        // A trunk can preserve the original From domain. A telephone number
+        // matches only when unique, including contacts with no photo.
+        if (number != nullptr) ambiguous_number = true;
+        number = &entry;
+      }
+    }
+    if (address != nullptr) return address;
+    return ambiguous_number ? nullptr : number;
+  }
+#endif
   template<typename AccountFor>
   const ContactEntry *find_id(std::string_view id, std::string_view account, AccountFor account_for) const {
     const ContactEntry *found = nullptr;
@@ -617,10 +697,18 @@ class Phonebook {
       existing.number = incoming.number;
       existing.kind = incoming.kind;
       existing.origin = incoming.origin;
+#ifdef USE_LDAP_DIRECTORY_QUICK_DIAL
+      existing.quick_dial_position = incoming.quick_dial_position;
+#endif
 #ifdef USE_ESPHOME_VOIP_CONTACT_METADATA
       existing.auto_blf = incoming.auto_blf;
       existing.account_id = incoming.account_id;
       existing.id = incoming.id;
+#endif
+#ifdef USE_ESPHOME_VOIP_CONTACT_PHOTO
+      existing.photo_url = incoming.photo_url;
+      existing.categories = incoming.categories;
+      existing.other_numbers = incoming.other_numbers;
 #endif
 #ifdef USE_ESPHOME_VOIP_DIRECTORY
       existing.provider = incoming.provider;
@@ -640,8 +728,17 @@ class Phonebook {
   static bool same_entry_(const ContactEntry &a, const ContactEntry &b) {
     return a.name == b.name && a.route == b.route && a.ip == b.ip && a.number == b.number &&
            a.kind == b.kind && a.auto_blf == b.auto_blf &&
+#ifdef USE_LDAP_DIRECTORY_BROWSE
+           a.dial_choices == b.dial_choices &&
+#endif
+#ifdef USE_LDAP_DIRECTORY_QUICK_DIAL
+           a.quick_dial_position == b.quick_dial_position &&
+#endif
 #ifdef USE_ESPHOME_VOIP_CONTACT_METADATA
            a.id == b.id && a.account_id == b.account_id &&
+#endif
+#ifdef USE_ESPHOME_VOIP_CONTACT_PHOTO
+           a.photo_url == b.photo_url && a.categories == b.categories && a.other_numbers == b.other_numbers &&
 #endif
            a.origin == b.origin &&
 #ifdef USE_ESPHOME_VOIP_DIRECTORY

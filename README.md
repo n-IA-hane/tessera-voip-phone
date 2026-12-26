@@ -227,10 +227,22 @@ A small tile shows only the first contacts and a **+N** button with the number o
 
 ![All 15 contacts with live status, including ringing, on hold and in a call](docs/screenshots/contacts.png)
 
+## Find a number in the phonebook
+
+The tile and its list show the contacts chosen for this screen, in the order set in Home Assistant. With setup A or B the full list also starts with **Phonebook**:
+
+1. Tap **+N** on **Phone contacts**, then **Phonebook**. When every contact fits on the tile and a key is free, that key is **Phonebook** itself. If neither shows, make the tile one row taller.
+2. Turn the pages with **Next page** and **Previous page**.
+3. Tap a name to call. A contact with several numbers uses its preferred one. If it has none, the screen asks which number to call.
+
+An arrow at the end of a row means the contact has more numbers. Tap the arrow to see them all and pick one. A star marks the number a tap on the name uses. The back arrow goes back one step at a time, and the phonebook closes by itself after 45 seconds.
+
+**Phonebook** and the arrows appear when your VoIP Stack integration provides them. They are not available with **External SIP PBX**.
+
 ## Limits
 
 - Calls are audio only.
-- The directory holds up to 64 contacts. The phone follows the live status of up to 16 of them.
+- The contact list holds up to 64 contacts. The phonebook has no such limit. The phone follows the live status of up to 16 of them.
 - The plugin uses the microphone and speaker of the board. Echo cancellation depends on the screen.
 
 ## Tested screens

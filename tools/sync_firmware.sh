@@ -14,6 +14,9 @@ for component in "${components[@]}"; do
   test -s "$stage/esphome/components/$component/__init__.py"
 done
 test -s "$stage/LICENSE"
+# What Tessera needs and the source does not have: its older ESPHome, its validator's rules on Python, and separate
+# saved accounts for the external PBX. A source that moved under the patch stops here, before anything is replaced.
+patch --directory="$stage" --strip=1 --forward --fuzz=0 --no-backup-if-mismatch < "$here/tools/tessera.patch"
 for component in "${components[@]}"; do
   rm -rf "$here/components/$component"
   mv "$stage/esphome/components/$component" "$here/components/"

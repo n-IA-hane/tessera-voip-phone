@@ -16,6 +16,7 @@ class ContactTest(unittest.TestCase):
                 "core/component", "core/hal", "core/defines",
                 "components/smart_display/plugin_api", "components/smart_display/plugin_sound",
                 "components/speaker/speaker", "components/voip_stack/voip_stack",
+                "components/ldap_directory/ldap_directory", "components/font/font",
             ):
                 header = Path(work) / "esphome" / f"{name}.h"
                 header.parent.mkdir(parents=True, exist_ok=True)

@@ -1,4 +1,10 @@
+# From https://github.com/n-IA-hane/esphome-voip-stack
+# If my work has helped you, please consider a donation.
+# Your support helps me maintain this project and build new ones.
+# https://github.com/sponsors/n-IA-hane
+
 import logging
+import re
 
 import esphome.codegen as cg
 import esphome.config_validation as cv
@@ -22,8 +28,15 @@ DEPENDENCIES = ["esp32"]
 
 def AUTO_LOAD(config):
     from .ha_integration import enabled
-    return (["ring_buffer"] + (["text_sensor", "text", "switch"] if enabled(config) else [])
-            + (["video_renderer"] if config.get("video", {}).get("codec") == "h264" else []))
+    components = ["ring_buffer"]
+    if enabled(config):
+        components.extend(("text_sensor", "text", "switch"))
+        ha_config = config.get("ha_integration")
+        if "registration" in config or (isinstance(ha_config, dict) and ha_config.get("auto_register")):
+            components.append("json")
+    if config.get("video", {}).get("codec") == "h264":
+        components.append("video_renderer")
+    return components
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -39,6 +52,8 @@ CONF_DC_OFFSET_REMOVAL = "dc_offset_removal"
 CONF_TASK_STACKS_IN_PSRAM = "task_stacks_in_psram"
 CONF_AUDIO_TASK_STACKS_IN_PSRAM = "audio_task_stacks_in_psram"
 CONF_TX_TASK_STACK_SIZE = "tx_task_stack_size"
+CONF_TX_NOISE_SUPPRESSION = "tx_noise_suppression"
+CONF_TX_TASK_CORE = "tx_task_core"
 CONF_RX_TASK_STACK_SIZE = "rx_task_stack_size"
 CONF_BUFFERS_IN_PSRAM = "buffers_in_psram"
 CONF_SIGNALING_BUFFERS_IN_PSRAM = "signaling_buffers_in_psram"
@@ -68,6 +83,8 @@ def _validate_calling_timeout(value):
 
 CONF_ON_DESTINATION_CHANGED = "on_destination_changed"
 CONF_ON_PEER_CHANGED = "on_peer_changed"
+CONF_CALLER_IMAGES = "caller_images"
+CONF_DISTINCTIVE_RINGTONES = "distinctive_ringtones"
 CONF_ON_PHONEBOOK_UPDATE = "on_phonebook_update"
 
 CONF_ON_RINGING = "on_ringing"
@@ -79,6 +96,9 @@ CONF_ON_VIDEO_END = "on_video_end"
 # FSM triggers
 CONF_ON_CALLING = "on_calling"
 CONF_ON_DEST_RINGING = "on_dest_ringing"
+CONF_ON_CALL_PROGRESS = "on_call_progress"
+CONF_TONE_COUNTRY = "tone_country"
+TONE_COUNTRIES = ("ITU", "IT", "CH", "AT", "DE", "PT", "FR", "NL", "CZ", "BR", "ES", "SA", "US", "CA", "GB", "AU", "OFF")
 CONF_ON_INCOMING_CALL = "on_incoming_call"
 CONF_ON_OUTGOING_CALL = "on_outgoing_call"
 CONF_ON_BRIDGE_REQUEST = "on_bridge_request"
@@ -136,7 +156,9 @@ AUDIO_CODEC_G722 = "g722"
 
 voip_stack_ns = cg.esphome_ns.namespace("voip_stack")
 VoipStack = voip_stack_ns.class_("VoipStack", cg.Component)
+SipRingtone = voip_stack_ns.struct("SipRingtone")
 TransportType = voip_stack_ns.enum("TransportType", is_class=True)
+ToneCountry = voip_stack_ns.enum("ToneCountry", is_class=True)
 PcmFormat = voip_stack_ns.enum("PcmFormat", is_class=True)
 AudioCodec = voip_stack_ns.enum("AudioCodec", is_class=True)
 EncodedVideoSource = voip_stack_ns.class_("EncodedVideoSource")
@@ -553,7 +575,7 @@ PHONEBOOK_CONTACT_SCHEMA = cv.Schema(
         cv.Optional(CONF_IP): cv.ipv4address,
         cv.Optional("route"): cv.string_strict,
         cv.Optional("contact_id"): cv.string_strict,
-        cv.Optional("kind"): cv.one_of("unknown", "esphome", "sip_account", "browser", "contact", "automation", "group", "service", lower=True),
+        cv.Optional("kind"): cv.one_of("unknown", "esphome", "sip_account", "browser", "contact", "automation", "group", "service", "media_player", lower=True),
         cv.Optional("account_id"): registration.account_id,
         cv.Optional("auto_blf"): cv.boolean,
         cv.Optional(CONF_PORT, default=5060): cv.port,
@@ -592,12 +614,32 @@ def _static_contact_entry(contact, default_transport: str) -> str:
         return f"{name}|{contact['route']}|{ip}|{contact[CONF_PORT]}|{contact[CONF_RTP_PORT_ACTION]}|{transport}"
     return f"{name}|{ip}|{contact[CONF_PORT]}|{contact[CONF_RTP_PORT_ACTION]}|{transport}"
 
+def _distinctive_ringtones(value):
+    """Only named, embedded audio files can be selected by an incoming INVITE."""
+    if not isinstance(value, dict):
+        raise cv.Invalid("distinctive_ringtones must map Alert-Info keys to audio_file IDs")
+    result = {}
+    for key, file_id in value.items():
+        if not isinstance(key, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,31}", key):
+            raise cv.Invalid("Use a 1 to 32 character Alert-Info key starting with a letter or digit")
+        key = key.lower()
+        normalized = re.sub("[_-]", "", key)
+        if any(word in normalized for word in ("autoanswer", "answerafter", "intercom", "paging", "autopickup")):
+            raise cv.Invalid("Auto-answer and intercom keys are reserved")
+        if key in result:
+            raise cv.Invalid("Duplicate Alert-Info key (case insensitive)")
+        result[key] = cv.use_id(audio.AudioFile)(cv.string_strict(file_id))
+    return result
+
+
 VoipHAIntegration = voip_stack_ns.class_("VoipHAIntegration", cg.Component, cg.Parented.template(VoipStack))
 
-CONFIG_SCHEMA = cv.All(cv.require_esphome_version(2026, 10, 0), ha_integration.prepare, cv.Schema(
+CONFIG_SCHEMA = cv.All(cv.require_esphome_version(2026, 11, 0), ha_integration.prepare, cv.Schema(
     {
         cv.Optional("ha_integration"): ha_integration.schema,
         cv.Optional("registration"): registration.SCHEMA,
+        cv.Optional(CONF_CALLER_IMAGES, default=False): cv.boolean,
+        cv.Optional(CONF_DISTINCTIVE_RINGTONES): _distinctive_ringtones,
         cv.Optional("blf"): blf.SCHEMA,
         cv.Optional("on_blf_state"): automation.validate_automation(),
         cv.Optional("on_registration_state"): automation.validate_automation(),
@@ -672,6 +714,8 @@ CONFIG_SCHEMA = cv.All(cv.require_esphome_version(2026, 10, 0), ha_integration.p
         # Byte sizes for the realtime audio workers. Defaults preserve the
         # historical budget; constrained profiles may reduce them only after
         # measuring task high-water marks under full concurrent load.
+        cv.Optional(CONF_TX_NOISE_SUPPRESSION): cv.one_of("nsnet2", "nsnet3", lower=True),
+        cv.Optional(CONF_TX_TASK_CORE, default=0): cv.int_range(min=0, max=1),
         cv.Optional(CONF_TX_TASK_STACK_SIZE, default=12288): cv.int_range(
             min=4096, max=32768
         ),
@@ -716,6 +760,10 @@ CONFIG_SCHEMA = cv.All(cv.require_esphome_version(2026, 10, 0), ha_integration.p
         cv.Optional(CONF_ON_VIDEO_END): automation.validate_automation(single=True),
         # FSM triggers
         cv.Optional(CONF_ON_CALLING): automation.validate_automation(single=True),
+        cv.Optional(CONF_ON_CALL_PROGRESS): automation.validate_automation(single=True),
+        cv.Optional(CONF_TONE_COUNTRY, default="ITU"): cv.All(
+            lambda value: "OFF" if value is False else value, cv.one_of(*TONE_COUNTRIES, upper=True)
+        ),
         cv.Optional(CONF_ON_DEST_RINGING): automation.validate_automation(single=True),
         cv.Optional(CONF_ON_INCOMING_CALL): automation.validate_automation(single=True),
         cv.Optional(CONF_ON_OUTGOING_CALL): automation.validate_automation(single=True),
@@ -781,6 +829,11 @@ def _final_validate(config):
             "attempts; an omitted value or 0s leaves them unlimited."
         )
     registration.final_validate(config)
+    if tones := config.get(CONF_DISTINCTIVE_RINGTONES):
+        # Only the top-level audio_file component registers audio-file:// IDs.
+        named = {str(item[CONF_ID]) for item in fv.full_config.get().get("audio_file", [])}
+        if any(str(file_id) not in named for file_id in tones.values()):
+            raise cv.Invalid("distinctive_ringtones requires a top-level audio_file ID for each sound")
     ha_integration.validate(config, fv.full_config.get())
     blf.final_validate(config, fv.full_config.get())
     protocol = config.get(CONF_TRANSPORT, TRANSPORT_UDP)
@@ -858,6 +911,28 @@ def _final_validate(config):
     config[CONF_TX_USES_ESP_AUDIO_STACK] = audio_cfg[CONF_TX] is not None and _tx_uses_esp_audio_stack(config)
     tx_fmt = audio_cfg[CONF_TX]
     rx_fmt = audio_cfg[CONF_RX]
+    if CONF_TX_NOISE_SUPPRESSION in config:
+        esp32.only_on_variant(
+            supported=[esp32.VARIANT_ESP32S3, esp32.VARIANT_ESP32P4],
+            msg_prefix="voip_stack tx_noise_suppression",
+        )(config)
+        cv.requires_component(psram.DOMAIN)(config)
+        if not config[CONF_TX_USES_ESP_AUDIO_STACK] or CONF_MICROPHONE not in config:
+            raise cv.Invalid("tx_noise_suppression requires an ESP Audio Stack microphone")
+        if (tx_fmt[CONF_SAMPLE_RATE], tx_fmt[CONF_CHANNELS], tx_fmt[CONF_PCM_FORMAT]) != (16000, 1, "s16le"):
+            raise cv.Invalid("tx_noise_suppression requires 16 kHz mono s16le microphone PCM")
+        mic = _declared_config_for_id(config[CONF_MICROPHONE])
+        if "wake_filter" in mic:
+            raise cv.Invalid("Use the ordinary processed microphone for TX, not the wake filter")
+    if config[CONF_TX_TASK_CORE] == 1:
+        if tx_fmt is None:
+            raise cv.Invalid("tx_task_core requires an active microphone TX format")
+        esp32.only_on_variant(
+            supported=[esp32.VARIANT_ESP32S3, esp32.VARIANT_ESP32P4],
+            msg_prefix="voip_stack tx_task_core: 1",
+        )(config)
+        if esp32.user_sdkconfig_bool("CONFIG_FREERTOS_UNICORE"):
+            raise cv.Invalid("tx_task_core: 1 requires dual-core FreeRTOS")
     if tx_fmt is not None:
         _validate_tx_reframe_formats(tx_fmt, audio_cfg[CONF_TX_FORMATS])
 
@@ -903,13 +978,13 @@ def _final_validate(config):
                 if decoded > 2048:
                     raise cv.Invalid("RTP receive mapping exceeds the fixed 2048-byte decode buffer at its declared maximum duration")
 
-    opus_enabled = any(
-        fmt[CONF_AUDIO_CODEC] == AUDIO_CODEC_OPUS
-        for key, extra in ((CONF_TX, CONF_TX_FORMATS), (CONF_RX, CONF_RX_FORMATS))
-        if audio_cfg[key] is not None
-        for fmt in (audio_cfg[key], *audio_cfg[extra])
+    opus_tx = tx_fmt is not None and any(
+        fmt[CONF_AUDIO_CODEC] == AUDIO_CODEC_OPUS for fmt in (tx_fmt, *audio_cfg[CONF_TX_FORMATS])
     )
-    if opus_enabled:
+    opus_rx = rx_fmt is not None and any(
+        fmt[CONF_AUDIO_CODEC] == AUDIO_CODEC_OPUS for fmt in (rx_fmt, *audio_cfg[CONF_RX_FORMATS])
+    )
+    if opus_tx or opus_rx:
         for key, extra in ((CONF_TX, CONF_TX_FORMATS), (CONF_RX, CONF_RX_FORMATS)):
             if audio_cfg[key] is not None:
                 _validate_opus_geometry([audio_cfg[key], *audio_cfg[extra]], receive=key == CONF_RX)
@@ -980,6 +1055,20 @@ def _final_validate(config):
     if "wifi" in fv.full_config.get():
         wifi.enable_runtime_roaming_suppression()
     _consume_voip_sockets(config)
+    if opus_tx or opus_rx:
+        # Request the shared codec before ESPHome generates its audio component.
+        audio.request_opus_support()
+    if opus_tx and esp32.get_esp32_variant() == esp32.VARIANT_ESP32S3:
+        # The S3 floating-point encoder can exhaust voip_tx and miss the packet deadline.
+        opus = fv.full_config.get().get(CONF_AUDIO, {}).get(CONF_AUDIO_CODECS, {}).get(AUDIO_CODEC_OPUS, {})
+        floating_point = opus.get("floating_point", esp32.user_sdkconfig_bool("CONFIG_OPUS_FLOATING_POINT"))
+        if floating_point is None:
+            esp32.add_idf_sdkconfig_option("CONFIG_OPUS_FLOATING_POINT", False)
+        elif floating_point:
+            _LOGGER.warning(
+                "ESP32-S3 Opus transmission with floating_point enabled can overflow voip_tx "
+                "and interrupt calls. Set audio.codecs.opus.floating_point to false."
+            )
     return config
 
 
@@ -987,6 +1076,16 @@ FINAL_VALIDATE_SCHEMA = _final_validate
 
 
 async def _add_core_settings(var, config):
+    if config[CONF_CALLER_IMAGES]:
+        cg.add_define("USE_ESPHOME_VOIP_CALLER_IMAGES")
+    if tones := config.get(CONF_DISTINCTIVE_RINGTONES):
+        cg.add_define("USE_ESPHOME_VOIP_DISTINCTIVE_RINGTONES")
+        table = cg.static_const_array(cg.unique_global_id("voip_ringtones", SipRingtone), [
+            cg.StructInitializer(SipRingtone, ("key", key), ("url", f"audio-file://{file_id}"))
+            for key, file_id in tones.items()
+        ])
+        cg.add(var.set_distinctive_ringtones(table, len(tones)))
+
     if CONF_MICROPHONE in config and config[CONF_AUDIO][CONF_TX] is not None:
         cg.add_define("USE_ESPHOME_VOIP_STACK_MIC")
         mic = await cg.get_variable(config[CONF_MICROPHONE])
@@ -1002,6 +1101,10 @@ async def _add_core_settings(var, config):
 
     if CONF_SPEAKER in config and config[CONF_AUDIO][CONF_RX] is not None:
         cg.add_define("USE_ESPHOME_VOIP_STACK_SPEAKER")
+        cg.add_define("USE_ESPHOME_VOIP_EARLY_MEDIA")
+        if config[CONF_TONE_COUNTRY] != "OFF":
+            cg.add_define("USE_ESPHOME_VOIP_TONES")
+            cg.add(var.set_tone_country(getattr(ToneCountry, f"PLAN_{config[CONF_TONE_COUNTRY]}")))
         spk = await cg.get_variable(config[CONF_SPEAKER])
         cg.add(var.set_speaker(spk))
         if config.get("_master_volume_provider") is not None:
@@ -1016,13 +1119,17 @@ async def _add_core_settings(var, config):
             provider = await cg.get_variable(config["_speaker_output_feedback"])
             cg.add(var.set_speaker_output_feedback(provider))
 
-    cg.add(var.set_dc_offset_removal(config[CONF_DC_OFFSET_REMOVAL]))
+    if config[CONF_DC_OFFSET_REMOVAL] and config[CONF_AUDIO][CONF_TX] is not None:
+        cg.add_define("USE_ESPHOME_VOIP_STACK_DC_OFFSET_REMOVAL")
+        cg.add(var.set_dc_offset_removal(True))
     cg.add(var.set_task_stacks_in_psram(config[CONF_TASK_STACKS_IN_PSRAM]))
     cg.add(
         var.set_audio_task_stacks_in_psram(
             config[CONF_AUDIO_TASK_STACKS_IN_PSRAM]
         )
     )
+    if config[CONF_TX_TASK_CORE] == 1:
+        cg.add_define("USE_ESPHOME_VOIP_TX_CORE_1")
     cg.add(var.set_tx_task_stack_size(config[CONF_TX_TASK_STACK_SIZE]))
     cg.add(var.set_rx_task_stack_size(config[CONF_RX_TASK_STACK_SIZE]))
     cg.add(var.set_buffers_in_psram(config[CONF_BUFFERS_IN_PSRAM]))
@@ -1144,20 +1251,14 @@ async def _add_core_settings(var, config):
     for codec in enabled_codecs:
         cg.add_define("USE_ESPHOME_VOIP_STACK_" + codec.upper())
     if AUDIO_CODEC_G722 in enabled_codecs:
-        esp32.add_idf_component(name="espressif/esp_audio_codec", ref="2.5.0")
-    if any(
-        fmt[CONF_AUDIO_CODEC] == AUDIO_CODEC_OPUS
-        for key, extra in ((CONF_TX, CONF_TX_FORMATS), (CONF_RX, CONF_RX_FORMATS))
-        if audio_cfg[key] is not None
-        for fmt in (audio_cfg[key], *audio_cfg[extra])
-    ):
-        cg.add_define("USE_ESPHOME_VOIP_STACK_OPUS")
-        esp32.add_idf_component(
-            name="esphome/micro-opus",
-            repo="https://github.com/esphome-libs/micro-opus.git",
-            ref="93bf9c10196e368405ee1501bfd72f0be2518741",
-        )
-        esp32.add_idf_sdkconfig_option("CONFIG_OPUS_FLOATING_POINT", False)
+        # ESPHome resolves engineering_sample from the board before codegen.
+        # esp_audio_codec 2.6+ requires revision 3 or newer on P4.
+        variant = esp32.get_esp32_variant()
+        early_p4 = variant == esp32.VARIANT_ESP32P4 and CORE.config["esp32"]["engineering_sample"]
+        if early_p4:
+            esp32.add_idf_component(name="espressif/esp_audio_codec", ref="2.5.0")
+        else:
+            esp32.add_idf_component(name="espressif/esp_audio_codec", ref="2.7.0")
     cg.add_define("USE_ESPHOME_VOIP_SIP_TRANSPORT")
     cg.add_define("USE_ESPHOME_VOIP_DTMF")
 
@@ -1181,7 +1282,7 @@ def _add_static_contacts(var, config):
             cg.add_define("USE_ESPHOME_VOIP_CONTACT_METADATA")
             kind = contact.get("kind", "unknown")
             enum = voip_stack_ns.enum("ContactKind", is_class=True)
-            values = {"esphome": "ESP", "sip_account": "SIP_ACCOUNT", "browser": "BROWSER", "contact": "CONTACT", "automation": "AUTOMATION", "group": "GROUP", "service": "SERVICE", "unknown": "UNKNOWN"}
+            values = {"esphome": "ESP", "sip_account": "SIP_ACCOUNT", "browser": "BROWSER", "contact": "CONTACT", "automation": "AUTOMATION", "group": "GROUP", "service": "SERVICE", "media_player": "MEDIA_PLAYER", "unknown": "UNKNOWN"}
             cg.add(var.add_contact(_static_contact_entry(contact, default_transport),
                 contact.get("contact_id", ""), getattr(enum, values[kind]), contact.get("account_id", ""),
                 contact.get("auto_blf", kind in ("esphome", "sip_account", "browser"))))
@@ -1242,6 +1343,11 @@ async def _build_voip_automations(var, config):
             var.get_calling_trigger(), [(cg.std_string, "peer")], config[CONF_ON_CALLING]
         )
 
+    if CONF_ON_CALL_PROGRESS in config:
+        cg.add_define("USE_ESPHOME_VOIP_PROGRESS_EVENTS")
+        await automation.build_automation(
+            var.get_call_progress_trigger(), [(cg.int_, "code")], config[CONF_ON_CALL_PROGRESS]
+        )
     if CONF_ON_DEST_RINGING in config:
         await automation.build_automation(
             var.get_dest_ringing_trigger(), [(cg.std_string, "peer")], config[CONF_ON_DEST_RINGING]
@@ -1296,6 +1402,10 @@ async def _build_voip_automations(var, config):
 
 
 async def to_code(config):
+    if CONF_TX_NOISE_SUPPRESSION in config:
+        from esphome.components.esp_audio_stack.esp_sr import add_tx_nsnet
+
+        add_tx_nsnet(config[CONF_TX_NOISE_SUPPRESSION])
     if CORE.target_framework == "esp-idf":
         # SIP/UDP SDP offers can exceed the link MTU before reaching our parser.
         esp32.add_idf_sdkconfig_option("CONFIG_LWIP_IP4_REASSEMBLY", True)

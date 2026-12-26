@@ -1,8 +1,17 @@
+// From https://github.com/n-IA-hane/esphome-voip-stack
+// If my work has helped you, please consider a donation.
+// Your support helps me maintain this project and build new ones.
+// https://github.com/sponsors/n-IA-hane
+
 #pragma once
 #include <array>
+#include <functional>
 
 #ifdef USE_ESP32
 
+#ifdef USE_AUDIO_STACK_TX_NSNET
+#include "esphome/components/esp_audio_stack/tx_nsnet.h"
+#endif
 #include "audio_core_audio_utils.h"
 #include "audio_core_ring_buffer_caps.h"
 #include "pcm_receive_converter.h"
@@ -54,6 +63,9 @@
 #include "camera_video_source.h"
 #endif
 #include "sip_types.h"
+#ifdef USE_ESPHOME_VOIP_TONES
+#include "call_progress_tones.h"
+#endif
 #include "transport.h"
 #include "voip_fsm.h"
 #ifdef USE_ESPHOME_VOIP_REGISTRATION
@@ -128,7 +140,7 @@ class VoipStack : public Component {
 #ifdef USE_ESPHOME_VOIP_REGISTRATION
   void configure_registration(bool accept_direct, const std::string &default_line) {
     this->set_accept_direct_calls(accept_direct);
-    this->default_line_ = default_line;
+    this->configured_line_ = this->default_line_ = default_line;
   }
   void set_registration_keepalive_interval(uint32_t milliseconds) {
     this->registration_keepalive_interval_ms_ = milliseconds;
@@ -148,12 +160,12 @@ class VoipStack : public Component {
   bool register_account(const std::string &id);
   bool unregister_account(const std::string &id);
   bool is_registered(const std::string &id);
+  // Copy configured lines into the first N entries and return N.
+  size_t get_account_summaries(SipAccountSummaries &out, SipAccountRegistrars *registrars = nullptr) const;
   bool get_account_snapshot(const std::string &id, SipAccountSnapshot *out);
-#ifdef USE_ESPHOME_VOIP_DIRECTORY
   template<typename F> void add_on_account_changed_callback(F &&callback) {
     this->account_changed_callbacks_.add(std::forward<F>(callback));
   }
-#endif
 #ifdef USE_ESPHOME_VOIP_MWI
   MessageWaitingState get_message_waiting(const std::string &id = "");
   bool has_waiting_messages(const std::string &id = "");
@@ -162,7 +174,11 @@ class VoipStack : public Component {
   Trigger<std::string, bool, bool, uint32_t, uint32_t, uint32_t, uint32_t> *get_message_waiting_trigger() { return &this->message_waiting_trigger_; }
   template<typename F> void add_on_message_waiting_callback(F &&callback) { this->message_waiting_callbacks_.add(std::forward<F>(callback)); }
 #endif
+#ifdef USE_LDAP_DIRECTORY_MANAGED_LINES
+  std::string managed_directory_line() const;
+#endif
   bool select_line(const std::string &id);
+  bool set_preferred_line(const std::string &id);
   Trigger<std::string, std::string, int> *get_registration_state_trigger() { return &this->registration_state_trigger_; }
 #endif
   // AFTER_CONNECTION: bind sockets and publish initial state only after
@@ -184,7 +200,9 @@ class VoipStack : public Component {
   void set_speaker_output_feedback(Component *provider) { this->speaker_feedback_source_ = provider; }
 #endif
 
+#ifdef USE_ESPHOME_VOIP_STACK_DC_OFFSET_REMOVAL
   void set_dc_offset_removal(bool enabled) { this->dc_offset_removal_ = enabled; }
+#endif
   void set_task_stacks_in_psram(bool enabled) { this->task_stacks_in_psram_ = enabled; }
   void set_audio_task_stacks_in_psram(bool enabled) {
     this->audio_task_stacks_in_psram_ = enabled;
@@ -346,6 +364,12 @@ class VoipStack : public Component {
   // Auto-answer control (for incoming calls)
   void set_auto_answer(bool enabled);
   bool is_auto_answer() const { return this->auto_answer_; }
+  // Inspect the active automatic answer, including paging with a microphone path.
+  // A delayed offer only establishes the actual transmit direction in the ACK.
+  bool was_auto_answered() const {
+    return this->is_in_call() && this->incoming_auto_answered_.load(std::memory_order_acquire) &&
+           this->get_current_tx_audio_format_().is_valid();
+  }
   void set_do_not_disturb(bool enabled);
   bool is_do_not_disturb() const { return this->do_not_disturb_; }
 
@@ -353,6 +377,13 @@ class VoipStack : public Component {
   void answer_call();
   void decline_call(const std::string &reason = "");
   bool is_ringing() const { return this->call_state_.load(std::memory_order_acquire) == CallState::RINGING; }
+#ifdef USE_ESPHOME_VOIP_DISTINCTIVE_RINGTONES
+  void set_distinctive_ringtones(const SipRingtone *entries, size_t count) { this->ringtones_ = {entries, count}; }
+  // Read on the main loop, from the existing local ringtone action.
+  const char *get_ringtone_url(const char *fallback) const {
+    return this->is_ringing() && this->incoming_ringtone_ != nullptr ? this->incoming_ringtone_ : fallback;
+  }
+#endif
   bool is_calling() const {
     const CallState state = this->call_state_.load(std::memory_order_acquire);
     return state == CallState::CALLING || state == CallState::REMOTE_RINGING;
@@ -466,6 +497,10 @@ class VoipStack : public Component {
   void call(const std::string &target);
   void start_call_on_line(const std::string &target, const std::string &line, bool send_video, bool receive_video);
   void hangup_call_if_id(const std::string &call_id);
+#ifdef USE_LDAP_DIRECTORY_BROWSE
+  // While the full directory is open, its view handles previous, next and call.
+  void set_directory_navigation(std::function<bool(int)> handler) { this->directory_navigation_ = std::move(handler); }
+#endif
   void next_contact();
   void prev_contact();
 #ifdef USE_ESPHOME_VOIP_DIRECTORY
@@ -491,6 +526,15 @@ class VoipStack : public Component {
   std::string get_caller() const { return this->current_caller_name_; }
   // Remote party of the owned dialog, independent of contact selection.
   std::string get_active_peer_name() const;
+#ifdef USE_ESPHOME_VOIP_CALLER_IMAGES
+  // Main-loop views, valid until the incoming call ends or its peer changes.
+  const std::string &get_incoming_photo_url() const { return this->incoming_photo_.url; }
+  const std::string &get_incoming_photo_host() const { return this->incoming_photo_.host; }
+#endif
+#ifdef USE_ESPHOME_VOIP_CONTACT_PHOTO
+  // Main loop only. Like get_contact(), valid until the phonebook changes.
+  const ContactEntry *get_active_peer_contact() const;
+#endif
   size_t get_contact_count() const { return this->phonebook_.size(); }
   const ContactEntry *get_contact(size_t index) const { return this->phonebook_.at(index); }
   std::string_view get_contact_account_view(const ContactEntry &entry) const;
@@ -515,6 +559,12 @@ class VoipStack : public Component {
   Trigger<> *get_video_start_trigger() { return &this->video_start_trigger_; }
   Trigger<> *get_video_end_trigger() { return &this->video_end_trigger_; }
   Trigger<std::string> *get_calling_trigger() { return &this->calling_trigger_; }
+#ifdef USE_ESPHOME_VOIP_PROGRESS_EVENTS
+  Trigger<int> *get_call_progress_trigger() { return &this->call_progress_trigger_; }
+#endif
+#ifdef USE_ESPHOME_VOIP_TONES
+  void set_tone_country(ToneCountry country) { this->tone_country_ = country; }
+#endif
   Trigger<std::string> *get_dest_ringing_trigger() { return &this->dest_ringing_trigger_; }
   Trigger<std::string, std::string, std::string, std::string> *get_incoming_call_trigger() {
     return &this->incoming_call_trigger_;
@@ -610,7 +660,7 @@ class VoipStack : public Component {
   void handle_call_timeouts_(uint32_t now_ms, uint32_t calling_timeout_ms);
 
 #ifdef USE_ESPHOME_VOIP_STACK_MIC
-  // TX task: mic capture + send (Core 0). Created only when a microphone is
+  // TX task: mic capture + send. Created only when a microphone is
   // configured; recv/control live in the transport task.
   static void tx_task(void *param);
   void tx_task_();
@@ -771,6 +821,7 @@ class VoipStack : public Component {
   bool incoming_setup_pending_{false};
   bool incoming_media_answer_pending_{false};
   bool incoming_answer_accepted_{false};
+  std::atomic<bool> incoming_auto_answered_{false};
 
   // Transport configuration (set from YAML before setup()). Defaults:
   TransportType protocol_{TransportType::UDP};
@@ -831,14 +882,13 @@ class VoipStack : public Component {
   text::Text *extension_text_{nullptr};
 #endif
   // Static contacts and atomic LDAP snapshots share one indexed phonebook.
+#ifdef USE_LDAP_DIRECTORY_BROWSE
+  std::function<bool(int)> directory_navigation_;
+#endif
   Phonebook phonebook_;
 #ifdef USE_ESPHOME_VOIP_DIRECTORY
   struct DirectoryProvider { const void *owner{nullptr}; std::string account_id; };
   std::array<DirectoryProvider, 4> directory_providers_{};
-#ifdef USE_ESPHOME_VOIP_REGISTRATION
-  LazyCallbackManager<void(const std::string &)> account_changed_callbacks_{};
-  void publish_account_changed_(const std::string &id);
-#endif
 #endif
   // Empty by default. HA-facing YAML should set this to
   // hass.config.location_name through voip_stack.set_ha_peer_name for default
@@ -895,6 +945,9 @@ class VoipStack : public Component {
   uint8_t *tx_converted_chunk_{nullptr};
   size_t tx_converted_chunk_alloc_bytes_{0};
 #endif
+#ifdef USE_AUDIO_STACK_TX_NSNET
+  esp_audio_stack::TxNsNet tx_nsnet_;
+#endif
   uint8_t *tx_audio_chunk_{nullptr};
   size_t tx_audio_chunk_alloc_bytes_{0};
   struct TxPcmFragment {
@@ -929,6 +982,16 @@ class VoipStack : public Component {
   std::atomic<uint32_t> rx_audio_revision_{0};
   // One RX owner phase, tagged by the existing revision (not another epoch).
   std::atomic<uint32_t> rx_playout_state_{0};
+#ifdef USE_ESPHOME_VOIP_TONES
+  ToneCountry tone_country_{ToneCountry::PLAN_ITU};
+  ProgressOscillator progress_oscillator_;
+  std::atomic<uint32_t> audible_rx_revision_{UINT32_MAX};
+  std::atomic<ProgressTone> progress_tone_{ProgressTone::NONE};
+  ProgressTone pending_end_tone_{ProgressTone::NONE};
+  uint32_t terminal_tone_started_{0};
+  uint16_t terminal_tone_ms_{0};
+  void stop_terminal_tone_();
+#endif
   std::atomic<uint32_t> rx_prepare_started_us_{0};
   Component *speaker_feedback_source_{nullptr};
   // One fixed continuation and resolved peer, with no heap/identity copies.
@@ -971,6 +1034,11 @@ class VoipStack : public Component {
 #endif
   bool task_stacks_in_psram_{false};
   bool audio_task_stacks_in_psram_{false};
+#ifdef USE_ESPHOME_VOIP_TX_CORE_1
+  static constexpr int kTxTaskCore = 1;
+#else
+  static constexpr int kTxTaskCore = 0;
+#endif
   uint32_t tx_task_stack_bytes_{kDefaultTxTaskStackBytes};
   uint32_t rx_task_stack_bytes_{kDefaultRxTaskStackBytes};
   // Audio must pre-empt video encode/decode/RTP work. ESP-Hosted's four SDIO
@@ -1107,6 +1175,13 @@ class VoipStack : public Component {
   // active peer name, but must not rewrite the dialed destination reported by
   // the terminal snapshot.
   std::string current_dialed_dest_name_;
+#ifdef USE_ESPHOME_VOIP_DISTINCTIVE_RINGTONES
+  SipRingtoneTable ringtones_;
+  const char *incoming_ringtone_{nullptr};
+#endif
+#ifdef USE_ESPHOME_VOIP_CALLER_IMAGES
+  SipCallerImage incoming_photo_;
+#endif
   // Last terminal SIP final response: replayed briefly when an INVITE with
   // the same Call-ID arrives again. The cache is time-limited so a later real
   // call between the same two devices cannot inherit the previous reason.
@@ -1178,11 +1253,13 @@ class VoipStack : public Component {
   void schedule_save_routing_settings_();
   void save_routing_settings_();
 
-  bool dc_offset_removal_{false};       // for mics with DC bias (SPH0645)
   bool buffers_in_psram_{false};
 #ifdef USE_ESPHOME_VOIP_STACK_MIC
+#ifdef USE_ESPHOME_VOIP_STACK_DC_OFFSET_REMOVAL
+  bool dc_offset_removal_{false};
   DcBlockerState dc_blockers_[2];
   uint8_t dc_channel_phase_{0};
+#endif
 
   // Pre-allocated to avoid task-stack VLAs.
   std::atomic<int16_t *> mic_converted_{nullptr};  // 512 samples, lazy for optional mic processing
@@ -1195,6 +1272,9 @@ class VoipStack : public Component {
   Trigger<> video_end_trigger_;
   Trigger<std::string> calling_trigger_;
   Trigger<std::string> dest_ringing_trigger_;
+#ifdef USE_ESPHOME_VOIP_PROGRESS_EVENTS
+  Trigger<int> call_progress_trigger_;
+#endif
   Trigger<std::string, std::string, std::string, std::string> incoming_call_trigger_;
   Trigger<std::string, std::string, std::string, std::string> outgoing_call_trigger_;
   Trigger<std::string, std::string, std::string, std::string> bridge_request_trigger_;
@@ -1240,7 +1320,14 @@ class VoipStack : public Component {
   nvs_handle_t registration_nvs_handle_{0};
   bool force_direct_call_{false};
   uint32_t registration_keepalive_interval_ms_{15000};
-  std::string default_line_{"direct"}, pending_line_;
+  std::string configured_line_{"direct"}, default_line_{"direct"}, pending_line_;
+  void set_outgoing_line_(const std::string &id);
+  void reconcile_outgoing_line_(const std::string &id);
+#if defined(USE_VOIP_HA_AUTO_REGISTER) && defined(USE_ESPHOME_VOIP_DIRECTORY)
+  bool use_managed_directory_line_(const ContactEntry &entry, std::string_view account) const;
+#endif
+  LazyCallbackManager<void(const std::string &)> account_changed_callbacks_{};
+  void publish_account_changed_(const std::string &id);
   Trigger<std::string, std::string, int> registration_state_trigger_;
   std::atomic<SipTransport *> registration_dns_owner_{nullptr};
   void start_call_on_line_(const std::string &target, const std::string &line);

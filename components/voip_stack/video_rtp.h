@@ -1,3 +1,8 @@
+// From https://github.com/n-IA-hane/esphome-voip-stack
+// If my work has helped you, please consider a donation.
+// Your support helps me maintain this project and build new ones.
+// https://github.com/sponsors/n-IA-hane
+
 #pragma once
 
 #include "esphome/core/defines.h"
@@ -276,6 +281,10 @@ class VideoRtpSession {
 #endif
   StackType_t *sender_task_stack_{nullptr};
   bool sender_task_with_caps_{false};
+  // The receiver can still signal shutdown after the sender has been
+  // joined. Keep the wakeup alive for the session, independent of its task.
+  SemaphoreHandle_t sender_wake_{nullptr};
+  StaticSemaphore_t sender_wake_storage_{};
   SemaphoreHandle_t sender_task_done_{nullptr};
   StaticSemaphore_t sender_task_done_storage_{};
   bool sender_task_done_observed_{false};

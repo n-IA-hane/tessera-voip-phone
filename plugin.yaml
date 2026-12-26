@@ -40,7 +40,40 @@ ldap_directory:
   account_id: ha
   managed_by_ha: true
   buffer_in_psram: true
+  # The whole phonebook and every number of a contact. "auto" leaves them out with an external PBX.
+  browse: auto
+
+# The lists' icons, from the icon file Tessera's own fonts use and at their size. A font of its own, because ESPHome
+# refuses an icon that Tessera's set or a person's choice of icons already holds.
+font:
+  - id: voip_phone_icons
+    file: "${FONT_DIR}/materialdesignicons-webfont.ttf"
+    size: ${FONT_ICON_MINI_SIZE}
+    bpp: ${FONT_ICON_BPP}
+    glyphs:
+      - "\U000F0004" # account
+      - "\U000F004D" # arrow-left
+      - "\U000F0054" # arrow-right
+      - "\U000F00D6" # briefcase
+      - "\U000F011C" # cellphone
+      - "\U000F0141" # chevron-left
+      - "\U000F0142" # chevron-right
+      - "\U000F01C3" # deskphone
+      - "\U000F0212" # fax
+      - "\U000F02DC" # home
+      - "\U000F0379" # monitor
+      - "\U000F03F2" # phone
+      - "\U000F0450" # refresh
+      - "\U000F0493" # cog
+      - "\U000F04C3" # speaker
+      - "\U000F04CE" # star
+      - "\U000F05D2" # card-account-details
+      - "\U000F061A" # chip
+      - "\U000F06A9" # robot
+      - "\U000F0849" # account-group
 
 voip_phone:
+  icons: voip_phone_icons
   phone: voip_phone_sip
+  directory: voip_phone_directory
   speaker: ts_speaker

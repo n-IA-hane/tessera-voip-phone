@@ -1,3 +1,8 @@
+// From https://github.com/n-IA-hane/esphome-voip-stack
+// If my work has helped you, please consider a donation.
+// Your support helps me maintain this project and build new ones.
+// https://github.com/sponsors/n-IA-hane
+
 #include "voip_stack.h"
 
 #ifdef USE_ESP32
@@ -207,6 +212,9 @@ void VoipStack::tx_task_() {
 
   while (true) {
     if (!this->is_tx_stream_ready_()) {
+#ifdef USE_AUDIO_STACK_TX_NSNET
+      this->tx_nsnet_.end_stream();
+#endif
       next_send_at_us = 0;
       paced_frame_ms = 0;
       ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
@@ -249,9 +257,22 @@ void VoipStack::tx_task_() {
       }
     }
 
+#ifdef USE_AUDIO_STACK_TX_NSNET
+    const auto call_epoch = this->tx_pcm_epoch_.load(std::memory_order_acquire);
+#endif
     const auto consumed_context = this->transport_->audio_tx_frame_context(tx_format);
     if (!this->read_tx_chunk_(audio_chunk))
       continue;
+#ifdef USE_AUDIO_STACK_TX_NSNET
+    if (this->microphone_->get_mute_state()) {
+      this->tx_nsnet_.end_stream();
+      std::memset(audio_chunk, 0, frame_bytes);
+    } else if (!this->tx_nsnet_.process(reinterpret_cast<int16_t *>(audio_chunk),
+                                         frame_bytes / sizeof(int16_t), call_epoch)) {
+      ESP_LOGW(TAG, "TX NSNet unavailable, using ordinary PCM for this stream");
+    }
+    if (call_epoch != this->tx_pcm_epoch_.load(std::memory_order_acquire)) continue;
+#endif
 #ifdef USE_ESPHOME_VOIP_PCM_TX_CONVERSION
     const uint32_t epoch = this->tx_pcm_epoch_.load(std::memory_order_acquire);
     if (converter_epoch != epoch || !same_decoded_audio_geometry(converter_target, tx_format)) {
@@ -350,25 +371,34 @@ void VoipStack::on_microphone_data_(const uint8_t *data, size_t len) {
   const float effective_gain = mic_converted != nullptr
       ? this->mic_gain_.load(std::memory_order_relaxed)
       : 1.0f;
-  const bool needs_processing =
-      mic_converted != nullptr && (effective_gain != 1.0f || this->dc_offset_removal_);
+#ifdef USE_ESPHOME_VOIP_STACK_DC_OFFSET_REMOVAL
+  const bool remove_dc = this->dc_offset_removal_;
+#else
+  constexpr bool remove_dc = false;
+#endif
+  const bool needs_processing = mic_converted != nullptr && (effective_gain != 1.0f || remove_dc);
 
   if (needs_processing) {
     const int16_t *src = reinterpret_cast<const int16_t *>(data);
     const size_t total_samples = len / sizeof(int16_t);
-    // Chunk by MIC_CONVERTED_SAMPLES so a long mic frame doesn't overflow
-    // the staging buffer when gain/DC processing is on.
+    // Setup sizes both the drain and S16 processing buffers for the largest
+    // native frame before registering this callback. Negotiated ptime can vary.
+    const size_t capacity = this->tx_audio_chunk_alloc_bytes_ / sizeof(int16_t);
+    if (capacity == 0) return;
     size_t off = 0;
     while (off < total_samples) {
-      const size_t chunk = std::min(total_samples - off, this->mic_processing_samples_());
-      if (this->dc_offset_removal_) {
+      const size_t chunk = std::min(total_samples - off, capacity);
+#ifdef USE_ESPHOME_VOIP_STACK_DC_OFFSET_REMOVAL
+      if (remove_dc) {
         const uint8_t channels = this->tx_audio_format_.channels;
         for (size_t i = 0; i < chunk; i++) {
           mic_converted[i] = scale_sample(this->dc_blockers_[this->dc_channel_phase_].process(src[off + i]),
                                           effective_gain);
           if (++this->dc_channel_phase_ >= channels) this->dc_channel_phase_ = 0;
         }
-      } else {
+      } else
+#endif
+      {
         scale_block_i16(src + off, mic_converted, chunk, effective_gain);
       }
       const size_t bytes = chunk * sizeof(int16_t);
@@ -413,6 +443,7 @@ bool VoipStack::prepare_rx_playout_() {
 bool VoipStack::activate_rx_playout_() {
   if (this->speaker_ == nullptr || !this->get_current_rx_audio_format_().is_valid()) return true;
   const uint32_t revision = this->rx_audio_revision_.load(std::memory_order_acquire);
+  if (this->rx_playout_phase_(revision) == RxPlayoutPhase::ACTIVE) return true;
   uint32_t expected = (revision << 3U) | static_cast<uint8_t>(RxPlayoutPhase::READY);
   if (!this->rx_playout_state_.compare_exchange_strong(
           expected, (revision << 3U) | static_cast<uint8_t>(RxPlayoutPhase::ACTIVE), std::memory_order_acq_rel))
@@ -456,13 +487,18 @@ void VoipStack::speaker_output_progress_(uint32_t frames, int64_t timestamp) {
 
 bool VoipStack::play_rx_preroll_(uint32_t revision, TickType_t frame_ticks) {
   const RxPlayoutPhase phase = this->rx_playout_phase_(revision);
-  if (this->speaker_feedback_source_ == nullptr && phase == RxPlayoutPhase::ACTIVE) return false;
+#ifdef USE_ESPHOME_VOIP_TONES
+  const bool local_tone = this->progress_tone_.load(std::memory_order_acquire) != ProgressTone::NONE;
+#else
+  constexpr bool local_tone = false;
+#endif
+  if (!local_tone && this->speaker_feedback_source_ == nullptr && phase == RxPlayoutPhase::ACTIVE) return false;
   const bool awaiting_first =
       phase == RxPlayoutPhase::ACTIVE && !this->first_audio_received_.load(std::memory_order_acquire);
   if (!awaiting_first && phase != RxPlayoutPhase::PREPARING && phase != RxPlayoutPhase::WAITING_OUTPUT &&
       phase != RxPlayoutPhase::READY)
     return false;
-  if (!awaiting_first && this->speaker_feedback_source_ == nullptr) {
+  if (!local_tone && !awaiting_first && this->speaker_feedback_source_ == nullptr) {
     ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
     return true;
   }
@@ -668,6 +704,14 @@ void VoipStack::play_silence_frame_(SilenceReason reason, TickType_t ticks_to_wa
   const size_t silence_bytes = format.nominal_frame_bytes();
   if (this->rx_audio_chunk_ != nullptr && silence_bytes <= this->rx_audio_chunk_alloc_bytes_) {
     memset(this->rx_audio_chunk_, 0, silence_bytes);
+#ifdef USE_ESPHOME_VOIP_TONES
+    const auto tone = this->progress_tone_.load(std::memory_order_acquire);
+    if (reason == SilenceReason::PREROLL && tone != ProgressTone::NONE && this->speaker_ != nullptr &&
+        !this->speaker_->get_mute_state() && this->get_volume() > 0.001f &&
+        (tone != ProgressTone::RINGBACK || this->audible_rx_revision_.load(std::memory_order_acquire) != revision)) {
+      this->progress_oscillator_.render(this->rx_audio_chunk_, format, revision, this->tone_country_, tone);
+    }
+#endif
     this->play_rx_frame_(this->rx_audio_chunk_, silence_bytes, reason, ticks_to_wait, revision);
   }
 }
@@ -720,6 +764,12 @@ void VoipStack::rx_task_() {
     if (this->rx_jitter_buffer_ != nullptr) {
       this->media_rx_queue_depth_.store(this->rx_jitter_buffer_->depth(), std::memory_order_relaxed);
     }
+#ifdef USE_ESPHOME_VOIP_TONES
+    const bool awaiting_audio = this->audible_rx_revision_.load(std::memory_order_acquire) != revision;
+    const bool ringback = awaiting_audio && this->progress_tone_.load(std::memory_order_acquire) == ProgressTone::RINGBACK;
+#else
+    constexpr bool ringback = false;
+#endif
     if (read_result == RtpJitterBuffer::ReadResult::FRAME) {
       this->rx_underrun_start_ms_.store(0, std::memory_order_relaxed);
       // The downstream speaker/mixer owns the hardware cadence. Blocking here
@@ -778,6 +828,18 @@ void VoipStack::rx_task_() {
       if (frame_bytes == 0) continue;
       const TickType_t packet_ticks = static_cast<TickType_t>(std::max<uint64_t>(1,
           (static_cast<uint64_t>(frame_format.frame_ms) * configTICK_RATE_HZ + 999) / 1000));
+#ifdef USE_ESPHOME_VOIP_TONES
+      // An RTP probe, digital silence or a packet stuck in the initial
+      // prebuffer is not an announcement. Switch once on decoded audio.
+      if (awaiting_audio) {
+        if (std::any_of(playout, playout + frame_bytes, [](uint8_t sample) { return sample != 0; })) {
+          this->audible_rx_revision_.store(revision, std::memory_order_release);
+        } else if (ringback) {
+          this->play_silence_frame_(SilenceReason::PREROLL, packet_ticks, revision, frame_format.frame_ms);
+          continue;
+        }
+      }
+#endif
       this->play_rx_frame_(playout, frame_bytes, SilenceReason::NONE, packet_ticks, revision);
     } else {
       // Initial prebuffering must stay quiet, but BUFFERING is also returned
@@ -786,7 +848,7 @@ void VoipStack::rx_task_() {
       // enough RTP packets arrive to satisfy the prebuffer again.
       // Receiving a packet does not mean the initial prebuffer is ready. Retry
       // on notifications until this revision has consumed its first frame.
-      if (read_result == RtpJitterBuffer::ReadResult::BUFFERING && previous_format_packed == 0) {
+      if (!ringback && read_result == RtpJitterBuffer::ReadResult::BUFFERING && previous_format_packed == 0) {
         ulTaskNotifyTake(pdTRUE, frame_ticks);
         continue;
       }
@@ -816,6 +878,12 @@ void VoipStack::rx_task_() {
           this->rx_audio_revision_.load(std::memory_order_acquire) != revision) {
         continue;
       }
+#ifdef USE_ESPHOME_VOIP_TONES
+      if (ringback) {
+        this->play_silence_frame_(SilenceReason::PREROLL, 0, revision, rx_format.frame_ms);
+        continue;
+      }
+#endif
       const uint32_t now = millis();
       uint32_t underrun_start = this->rx_underrun_start_ms_.load(std::memory_order_relaxed);
       if (underrun_start == 0) {
@@ -848,6 +916,10 @@ void VoipStack::rx_task_() {
 }
 
 void VoipStack::reset_rx_audio_(bool preserve_playout) {
+#ifdef USE_ESPHOME_VOIP_TONES
+  this->progress_tone_.store(ProgressTone::NONE, std::memory_order_release);
+  this->terminal_tone_ms_ = 0;
+#endif
   const uint32_t old_revision = this->rx_audio_revision_.load(std::memory_order_acquire);
   const bool active = preserve_playout && this->rx_playout_phase_(old_revision) == RxPlayoutPhase::ACTIVE;
   const uint32_t revision = this->rx_audio_revision_.fetch_add(1, std::memory_order_acq_rel) + 1;

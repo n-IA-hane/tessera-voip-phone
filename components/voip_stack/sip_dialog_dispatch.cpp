@@ -1,5 +1,13 @@
+// From https://github.com/n-IA-hane/esphome-voip-stack
+// If my work has helped you, please consider a donation.
+// Your support helps me maintain this project and build new ones.
+// https://github.com/sponsors/n-IA-hane
+
 #include "sip_transport_internal.h"
 #include "sip_sdp_audio_offer.h"
+#if defined(USE_ESPHOME_VOIP_CALLER_IMAGES) && defined(USE_ESPHOME_VOIP_REGISTRATION)
+#include "sip_caller_image.h"
+#endif
 
 #if defined(USE_ESP32) && defined(USE_ESPHOME_VOIP_SIP_TRANSPORT)
 
@@ -309,6 +317,27 @@ bool SipTransport::handle_invite_(const std::string &message, const sockaddr_in 
   signal.selected_tx_format = selected_tx;
   signal.media_answer_pending = this->delayed_offer_pending_;
   signal.from_registered_account = incoming_account >= 0;
+#ifdef USE_ESPHOME_VOIP_DISTINCTIVE_RINGTONES
+  signal.ringtone_url = this->ringtones_.select(message);
+#endif
+#if defined(USE_ESPHOME_VOIP_CALLER_IMAGES) && defined(USE_ESPHOME_VOIP_REGISTRATION)
+  if (incoming_account >= 0) {
+    // match_incoming already checks the live binding IP. A direct call, a proxy
+    // or another socket at that address cannot authorize an HTTP request.
+    const auto &line = this->registration_.account(incoming_account);
+    const bool registered_flow = line.config.tcp
+        ? this->registration_socket_index_(this->dispatch_socket_) == incoming_account
+        : this->dispatch_is_udp_() && ntohs(src.sin_port) == line.target_port;
+    if (registered_flow && line.config.proxy.empty() && static_cast<int32_t>(line.binding_expires_ms - millis()) > 0) {
+      const auto url = sip_caller_image(message, line.config.registrar);
+      if (!url.empty()) {
+        const auto user = sip_user_from_header(sip_request_uri(message));
+        if (user == line.config.username || user == "esphome-" + line.config.id)
+          signal.incoming_photo = {std::string(url), line.config.registrar};
+      }
+    }
+  }
+#endif
 #ifdef USE_ESPHOME_VOIP_PAGING
   signal.paging_auto_answer = paging_auto_answer;
   signal.paging_manual_answer = answer_mode.manual;

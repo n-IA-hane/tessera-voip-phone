@@ -1,7 +1,7 @@
 # Optional SIP registration
 
 The VoIP component supports optional manually configured PBX accounts alongside
-its direct HA route. Compatible managed firmware can also receive an HA account.
+its direct HA route. Home Assistant can provision several SIP accounts on the same handset.
 ESP-IDF is required. With neither `registration` nor
 `ha_integration.auto_register` enabled, the firmware emits no
 registration define, account pool, persistence state, DNS contexts or extra TCP
@@ -59,6 +59,12 @@ Each account has these fields:
 | `expires` | 3600 seconds, accepted range 30-86400 |
 | `enabled` | true |
 
+With automatic enrollment, assign the same handset on each SIP account in
+**Physical phones**. The first line uses `ha`. Additional managed lines use
+`ha:2` through `ha:4` within the compiled capacity. These IDs are reserved
+for the native adapter. A manual line occupies one slot too. Each registration
+renews independently, and the handset handles one conversation at a time.
+
 An enabled manual account starts REGISTER through the existing SIP worker.
 With `ha_integration.auto_register: true`, the managed `ha` account uses one
 reserved slot in the same pool. Leave capacity for that account alongside
@@ -69,6 +75,8 @@ friendly name is set. Use the effective name published by ESPHome, including
 its native MAC suffix when enabled. SIP addresses encode the username on the
 wire, while Digest and LDAP use its original value.
 
+At startup the phone checks for a local IP address every second before its
+first REGISTER. Once sent, the registration uses the normal retry policy.
 The engine handles renewal, UDP retransmission, response deadlines, bounded retry, 401/407 Digest
 and 423 minimum expiry. Supported Digest algorithms are MD5 and SHA-256,
 including their session variants, with `qop=auth` or the legacy no-qop form.
@@ -121,7 +129,9 @@ The YAML action defaults omitted video arguments to configured native intent.
 An explicit audio-only native command uses both booleans as `false`; receive-only
 video uses `false, true` and requires a real sink. Camera privacy still gates
 sending. Auto-enrollment also exposes the zero-argument `register_ha_account()`
-action. Native `set_account` takes
+action. The response-only native action `get_sip_accounts` returns the compiled
+`capacity` and a list of configured `lines`. Each row includes `id`, `username`,
+`registrar`, `state` and `selected`. Native `set_account` takes
 `account_id`, `registrar`, `port`, `domain`, `username`, `password`,
 `auth_username`, `proxy`, `proxy_port`, `transport`, `expires`, `persist`.
 Empty `domain` uses `registrar`; empty `auth_username` uses `username`.
@@ -263,3 +273,48 @@ account=fusion state=registered SIP=200
   account, domain, permissions and registrar logs.
 
 The callback logs only account ID, state and status, without credentials.
+
+## Reading the configured lines from C++
+
+With `USE_ESPHOME_VOIP_REGISTRATION`, call
+`size_t VoipStack::get_account_summaries(SipAccountSummaries &out, SipAccountRegistrars *registrars = nullptr) const`
+on the ESPHome main loop. The first returned entries contain all configured
+lines, including disabled accounts, runtime overrides and managed accounts. The fixed array holds `SipRegistration::CAPACITY`
+entries. The default call takes one lock and allocates no heap memory.
+
+Each entry owns its NUL-terminated `account_id` and `username`, plus
+`registered`, `state`, `status_code` and `selected`. Pass the optional second
+argument to copy registrar names under the same lock. Passwords and
+authentication usernames stay private.
+
+Call `set_preferred_line(id)` from the display to save a connected line for
+future outgoing calls. The choice is tied to the SIP identity and survives
+restart. The existing `select_line` action changes the running selection
+until reboot. A line specified for one call takes precedence over either.
+
+Use `registered` for connectivity. After a failed renewal a line
+can remain registered until its binding expires. Expiry then reports the
+change with the same retry state and last SIP status.
+
+Read once when opening a view. Subscribe once with
+`add_on_account_changed_callback` and a callback taking `const std::string &`
+for the account ID. It runs on the main loop after configuration or
+registration events, including removal and reset. Read the current list
+again when visible. Rows can move after removal, so identify a line by ID.
+
+This ESPHome boot lambda reports a retry only once the line is offline.
+
+```cpp
+#ifdef USE_ESPHOME_VOIP_REGISTRATION
+id(phone).add_on_account_changed_callback([](const std::string &changed) {
+  using namespace esphome::voip_stack;
+  SipAccountSummaries lines{};
+  const size_t count = id(phone).get_account_summaries(lines);
+  for (size_t i = 0; i < count; ++i) {
+    const auto &line = lines[i];
+    if (changed == line.account_id && !line.registered && line.state == RegistrationState::RETRY)
+      ESP_LOGD("phone", "Registration retry (SIP %u)", static_cast<unsigned>(line.status_code));
+  }
+});
+#endif
+```

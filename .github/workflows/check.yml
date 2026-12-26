@@ -24,16 +24,16 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: MaxGramser/tessera-plugins
-          ref: 7bcf3fb17c20d28111da62a7b48af2ba19f80f7e
+          ref: e3fc6fe95075d21ccadb598879b45c3cd0f8638d
           path: catalog
           persist-credentials: false
       - name: Prepare the test environment
         run: |
           python3 -m venv .venv
           .venv/bin/python -m pip install PyYAML==6.0.3
-      - name: Validate the package against Tessera 0.4.121
+      - name: Validate the package against Tessera 0.4.132
         env:
-          TESSERA_REF: 395a0c980f1efd4469a49a932ad912b3ee2bff75
+          TESSERA_REF: c5c577c5ce6d692f9853019dac07d1d4027c1f60
         run: .venv/bin/python catalog/tools/check.py voip_phone
       - name: Test contact selection, installation and translations
         working-directory: voip_phone/tests

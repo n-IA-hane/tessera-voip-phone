@@ -1,3 +1,8 @@
+// From https://github.com/n-IA-hane/esphome-voip-stack
+// If my work has helped you, please consider a donation.
+// Your support helps me maintain this project and build new ones.
+// https://github.com/sponsors/n-IA-hane
+
 #pragma once
 
 #ifdef USE_ESP32
@@ -5,6 +10,9 @@
 #endif
 
 #include "sip_uri_user.h"
+#ifdef USE_ESPHOME_VOIP_DISTINCTIVE_RINGTONES
+#include "sip_ringtone.h"
+#endif
 
 #include <cstddef>
 #include <cstdint>
@@ -182,12 +190,14 @@ enum class SipSignalType : uint8_t {
   MEDIA_INCOMPATIBLE,
   PROTOCOL_ERROR,
   MEDIA_READY,
+  STATUS_PROGRESS,
 };
 
 inline const char *sip_signal_type_name(SipSignalType type) {
   switch (type) {
     case SipSignalType::INVITE: return "INVITE";
     case SipSignalType::STATUS_180_RINGING: return "180";
+    case SipSignalType::STATUS_PROGRESS: return "progress";
     case SipSignalType::STATUS_200_OK: return "200";
     case SipSignalType::CONNECTED_IDENTITY: return "CONNECTED_IDENTITY";
     case SipSignalType::CANCEL: return "CANCEL";
@@ -204,6 +214,13 @@ inline const char *sip_signal_type_name(SipSignalType type) {
   }
 }
 
+#ifdef USE_ESPHOME_VOIP_CALLER_IMAGES
+struct SipCallerImage {
+  std::string url;
+  std::string host;
+};
+#endif
+
 struct SipSignal {
   SipSignalType type{SipSignalType::PROTOCOL_ERROR};
   uint16_t status_code{0};
@@ -211,9 +228,18 @@ struct SipSignal {
   // may end UI/media state but must not reset the dialog prematurely.
   bool terminal_transaction_pending{false};
   bool media_source_changed{false};
+  // A provisional SDP answer has admitted receive-only audio. The first
+  // decoded RTP frame, not this notification, proves that audio arrived.
+  bool early_media{false};
   // An offer in our UAS 200 is provisional until its matching ACK answers it.
   bool media_answer_pending{false};
   bool from_registered_account{false};
+#ifdef USE_ESPHOME_VOIP_DISTINCTIVE_RINGTONES
+  const char *ringtone_url{nullptr};
+#endif
+#ifdef USE_ESPHOME_VOIP_CALLER_IMAGES
+  SipCallerImage incoming_photo;
+#endif
 #ifdef USE_ESPHOME_VOIP_PAGING
   bool paging_auto_answer{false};
   bool paging_manual_answer{false};

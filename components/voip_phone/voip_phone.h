@@ -9,6 +9,8 @@
 #include <string_view>
 
 #include "esphome/core/component.h"
+#include "esphome/components/font/font.h"
+#include "esphome/components/ldap_directory/ldap_directory.h"
 #include "esphome/components/smart_display/plugin_api.h"
 #include "esphome/components/smart_display/plugin_sound.h"
 #include "esphome/components/speaker/speaker.h"
@@ -35,6 +37,7 @@ struct ContactView {
   std::string state;                          // "" when the PBX tells nothing about it
   tessera::Tone tone{tessera::Tone::NORMAL};  // the colour of its icon and state: NORMAL is plain
   bool away{false};                           // not reachable now: the name goes soft
+  bool choices{false};                        // has more destinations than the one a tap calls
 };
 
 // The plugin: it never speaks SIP itself. The voip_stack component of plugin.yaml owns the account, the signaling and
@@ -46,6 +49,8 @@ class VoipPhone : public Component, public tessera::Plugin {
   float get_setup_priority() const override { return setup_priority::DATA; }
 
   void set_phone(voip_stack::VoipStack *phone) { phone_ = phone; }
+  void set_directory(ldap_directory::LdapDirectory *directory) { directory_ = directory; }
+  void set_icons(font::Font *icons) { icons_ = icons; }
   void set_speaker(speaker::Speaker *speaker) { player_.set_speaker(speaker); }
   void set_ring_sound(const tessera::Sound &sound) { ring_ = sound; }
 
@@ -62,7 +67,12 @@ class VoipPhone : public Component, public tessera::Plugin {
   ContactView contact(size_t index) const;
   void dial(std::string_view stable_id, std::string_view account);
   void speed_dial(std::string_view destination);
+#ifdef USE_LDAP_DIRECTORY_BROWSE
+  // The PBX's whole phonebook and the numbers of one contact, read by the card. Null without a directory.
+  ldap_directory::LdapDirectory *directory() const { return directory_; }
+#endif
   CallView call_view() const;
+  const lv_font_t *icon_font() const { return icons_->get_lv_font(); }
   void show_call();
   void answer();
   void end();
@@ -76,6 +86,12 @@ class VoipPhone : public Component, public tessera::Plugin {
   void release_audio_();
 
   voip_stack::VoipStack *phone_{nullptr};
+  ldap_directory::LdapDirectory *directory_{nullptr};
+#ifdef USE_LDAP_DIRECTORY_BROWSE
+  tessera::Text browse_scope_;  // the page the lists last drew
+  bool browse_busy_{false};
+#endif
+  font::Font *icons_{nullptr};
   tessera::SoundPlayer player_;
   tessera::Sound ring_{};
   Phase phase_{Phase::IDLE};
