@@ -25,6 +25,8 @@ If you are not sure, use setup A.
 ## Before you start
 
 - The screen needs a microphone, a speaker and PSRAM.
+  Tessera offers the phone only for screens that have all three. The Guition 4-inch (ESP32-S3-4848S040) has no
+  microphone. The Guition speaker plugin adds sound, so the phone still does not appear for that screen.
 - The screen must be online in the ESPHome integration of Home Assistant. All three setups need this, including setup C.
 - The screen must reach the PBX on your local network.
 - Tessera needs internet access to download the plugin and build the firmware.
